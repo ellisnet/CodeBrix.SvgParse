@@ -51,6 +51,10 @@ REPOSITORY LAYOUT
                                       README.md and THIRD-PARTY-NOTICES.txt;
                                       the Tests folder carries the test project.
     global.json                       Selects the test runner; see TESTING.
+    .gitattributes                    Keeps every text file LF on checkout
+                                      (`* text=auto eol=lf`), the embedded
+                                      third-party DTD byte for byte (-text),
+                                      and declares binary types.
     src/CodeBrix.SvgParse/            The library.
     src/CodeBrix.SvgParse.Generators/ Build-time source generator.
     tests/CodeBrix.SvgParse.Tests/    xUnit v3 test project.
@@ -117,7 +121,14 @@ coverage collector: the test project references no coverlet package.
 tests/CodeBrix.SvgParse.Tests uses xunit.v3 with
 xunit.runner.visualstudio and Microsoft.NET.Test.Sdk. There are no opt-in
 environment variables, no external test data and no network access; the
-whole suite is in-memory SVG strings.
+suite is in-memory SVG strings, except the CSS @import tests, which write
+their stylesheets into a fresh temporary folder and delete it afterwards.
+
+The reference-cycle and nesting tests (SvgReferenceCycleTests,
+SvgNestingLimitTests) guard against stack overflows. A regression there ends
+the test process with a stack overflow instead of failing one test - that is
+the defect itself and cannot be caught; reproduce such a case out of process
+(a throwaway console app) before debugging it.
 
 The test project reaches internal API (SvgElementFactory, SvgElement's
 protected internal ElementName/Attributes) through
@@ -194,10 +205,50 @@ Vendored-source conventions:
     geometry/color primitives are library-native rather than System.Drawing.
     Do not "restore" upstream shapes without deciding that consciously --
     consumer documentation now states the current shapes as facts.
+  - Robustness divergences (no stack overflow from any document; each site
+    carries a "CodeBrix change" comment, and replaced upstream expressions are
+    kept in `//was previously:` comments):
+      * gradient attribute fallbacks through xlink:href go through
+        SvgGradientServer.GetReferencedValue, which ignores the reference
+        where a cycle closes or the chain exceeds
+        SvgLimits.MaxReferenceChainLength (upstream recursed forever on
+        self-referencing or cyclic gradients); the unused LoadStops loop has
+        a visited set;
+      * SvgDeferredPaintServer resolves color="currentColor" as inherit
+        instead of re-entering itself;
+      * inherited-attribute lookup (SvgAttributeCollection), OwnerDocument,
+        stop-color/stop-opacity inherit (SvgStopInheritanceResolver),
+        FlushStyles(true), FindSvgElementsOf/FindSvgElementOf and
+        SvgElementIdManager.EnsureValidId are loops instead of recursion;
+      * DeepCopy<T> copies children through a per-thread queue drained by
+        the outermost call instead of recursing per level;
+      * both loaders reject nesting deeper than
+        SvgLimits.MaxElementNestingDepth with SvgException, and Write throws
+        InvalidOperationException beyond the same depth;
+      * Children.Add/Insert refuse to add an element into its own subtree;
+        parent-chain walks stop at SvgLimits.MaxParentChainLength;
+      * nested CSS @import chains are capped at MaxReferenceChainLength.
+  - Additive API divergences: SvgLimits; SvgElement.CaptureAttribute /
+    RestoreAttribute with SvgAttributeSnapshot (restore an attribute after an
+    animation override, so consumers need no reflection into the attribute
+    collection); SvgElement.WithTemporaryParent (internal upstream-side
+    helper made public) and SvgElement.SetDetachedParent (so consumers need
+    no reflection into the parent field). ClearAnimationValue keeps its
+    upstream remove-only behaviour on purpose: CodeBrix.SkiaSvg's animation
+    controller relies on it (it re-sets the base text and then clears).
+  - Small fixes: SvgGlyph/SvgFont default getters no longer throw when the
+    glyph is outside a <font> or the font has no <font-face>;
+    TryGetAttribute no longer throws for an attribute stored as null.
 
 
 CODING CONVENTIONS
 ==================
+  - Robustness rule: code that follows a reference (href, url(#id),
+    currentColor, @import) or walks the tree must not recurse without a
+    bound. Use a loop, a visited set (ReferenceEqualityComparer - some
+    paint servers override Equals), or a depth counter against a SvgLimits
+    constant, so a hostile document gets a normal outcome instead of a stack
+    overflow.
   - net10.0 only. netstandard2.0 is allowed solely for the Roslyn analyzer
     host project.
   - File-scoped namespaces; the top of a file is header, usings, then the

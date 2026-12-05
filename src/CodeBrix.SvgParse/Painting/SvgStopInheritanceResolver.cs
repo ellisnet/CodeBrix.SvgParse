@@ -21,46 +21,63 @@ namespace CodeBrix.SvgParse; //Was previously: namespace Svg;
 /// </summary>
 internal static class SvgStopInheritanceResolver
 {
+    // CodeBrix change: upstream resolved "inherit" by recursing into the parent once per ancestor that also
+    // says "inherit". These loops walk the same chain without recursion, bounded by SvgLimits.MaxParentChainLength.
     public static SvgPaintServer ResolveStopColor(SvgElement element, bool inherited, SvgPaintServer defaultValue)
     {
-        if (TryGetExplicitStopColor(element, out var paintServer, out var shouldInherit))
+        var steps = 0;
+        var inherit = inherited;
+        for (var current = element; current != null; current = current.Parent)
         {
-            return shouldInherit
-                ? ResolveParentStopColor(element.Parent, defaultValue)
-                : paintServer;
+            if (TryGetExplicitStopColor(current, out var paintServer, out var shouldInherit))
+            {
+                if (!shouldInherit)
+                {
+                    return paintServer;
+                }
+            }
+            else if (!inherit)
+            {
+                return defaultValue;
+            }
+
+            // Ancestors are resolved as explicit stop-color lookups (upstream: ResolveStopColor(parent, false, ...)).
+            inherit = false;
+            if (++steps > SvgLimits.MaxParentChainLength)
+            {
+                throw SvgLimits.CreateParentChainTooLongException();
+            }
         }
 
-        return inherited
-            ? ResolveParentStopColor(element.Parent, defaultValue)
-            : defaultValue;
+        return defaultValue;
     }
 
     public static float ResolveStopOpacity(SvgElement element, bool inherited, float defaultValue)
     {
-        if (TryGetExplicitStopOpacity(element, out var opacity, out var shouldInherit))
+        var steps = 0;
+        var inherit = inherited;
+        for (var current = element; current != null; current = current.Parent)
         {
-            return shouldInherit
-                ? ResolveParentStopOpacity(element.Parent, defaultValue)
-                : opacity;
+            if (TryGetExplicitStopOpacity(current, out var opacity, out var shouldInherit))
+            {
+                if (!shouldInherit)
+                {
+                    return opacity;
+                }
+            }
+            else if (!inherit)
+            {
+                return defaultValue;
+            }
+
+            inherit = false;
+            if (++steps > SvgLimits.MaxParentChainLength)
+            {
+                throw SvgLimits.CreateParentChainTooLongException();
+            }
         }
 
-        return inherited
-            ? ResolveParentStopOpacity(element.Parent, defaultValue)
-            : defaultValue;
-    }
-
-    private static SvgPaintServer ResolveParentStopColor(SvgElement element, SvgPaintServer defaultValue)
-    {
-        return element is { }
-            ? ResolveStopColor(element, false, defaultValue)
-            : defaultValue;
-    }
-
-    private static float ResolveParentStopOpacity(SvgElement element, float defaultValue)
-    {
-        return element is { }
-            ? ResolveStopOpacity(element, false, defaultValue)
-            : defaultValue;
+        return defaultValue;
     }
 
     private static bool TryGetExplicitStopColor(SvgElement element, out SvgPaintServer paintServer, out bool shouldInherit)

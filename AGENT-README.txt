@@ -264,6 +264,24 @@ Traversal:
     IEnumerable<SvgElement> ParentsAndSelf
     bool HasChildren()                                  // virtual
 
+Parent without a Children entry (for renderers):
+
+    TResult WithTemporaryParent<TResult>(SvgElement temporaryParent,
+                                         Func<TResult> factory)
+    void SetDetachedParent(SvgElement parent)
+
+    WithTemporaryParent runs factory while Parent temporarily is
+    temporaryParent (restored afterwards, also on an exception), so inherited
+    properties, currentColor and OwnerDocument resolve through it - the way a
+    renderer compiles the content a <use> references with the <use> element's
+    styles. SetDetachedParent gives an element that is in NO Children
+    collection (a helper element the renderer created itself) a permanent
+    Parent to inherit through; null detaches it. Neither changes any Children
+    collection. Both throw InvalidOperationException when the new parent is
+    the element itself or one of its descendants (the parent chain would loop),
+    and SetDetachedParent also when the element is a child in its current
+    parent's Children (remove it first).
+
 Attributes (string level):
 
     bool ContainsAttribute(string name)
@@ -272,9 +290,11 @@ Attributes (string level):
     IMPORTANT: the strongly-typed SvgAttributeCollection behind these helpers
     is `protected internal`, and so is the element's SVG element name. From a
     consumer assembly you have ContainsAttribute / TryGetAttribute /
-    CustomAttributes, the typed CLR properties, and the CLR type itself --
-    there is no public `element.Attributes` and no public
-    `element.ElementName`. See COMMON PITFALLS.
+    CustomAttributes, the typed CLR properties, CaptureAttribute /
+    RestoreAttribute (the stored value of one attribute, and putting it back),
+    and the CLR type itself -- there is no public `element.Attributes` and no
+    public `element.ElementName`. Do not reach for the collection by
+    reflection. See COMMON PITFALLS.
 
 Cloning:
 
@@ -295,6 +315,10 @@ Animation runtime (generic attribute get/set by SVG attribute name):
     bool TrySetAnimationValue(string attributeName, ITypeDescriptorContext context,
                               CultureInfo culture, object value)         // virtual
     bool ClearAnimationValue(string attributeName)                       // virtual
+    SvgAttributeSnapshot CaptureAttribute(string attributeName)
+    void RestoreAttribute(SvgAttributeSnapshot snapshot)
+
+    See "RESTORING AN ATTRIBUTE AFTER AN OVERRIDE" under ANIMATION ELEMENTS.
 
 Serialization and parsing hooks:
 
@@ -539,8 +563,12 @@ SvgUse -- [SvgElement("use")] : SvgVisualElement
     Uri ReferencedElement                   // xlink:href / href  (virtual)
     SvgUnit X, Y, Width, Height             // virtual
     SvgPoint Location                       // convenience: (X, Y)
-    Recursion detection is performed internally while resolving the
-    reference; there is no public API for it.
+    The library models <use> but does not expand it: a renderer that does
+    must refuse a <use> whose reference leads back to one of its own
+    ancestors (directly or through other <use> elements).
+    SvgElement.WithTemporaryParent refuses to make such an ancestor its own
+    descendant's child, so a missed case fails with an exception rather than
+    a stack overflow.
 
 SvgImage -- [SvgElement("image")] : SvgVisualElement
     string Href                             // xlink:href / href (virtual, string)
@@ -808,6 +836,57 @@ Animation enums (each has a matching EnumBaseConverter<T> subclass):
     SvgAnimationAdditiveConverter, SvgAnimationAccumulateConverter,
     SvgAnimateTransformTypeConverter, plus
     SvgSemicolonNumberCollectionConverter for semicolon-separated value lists.
+
+RESTORING AN ATTRIBUTE AFTER AN OVERRIDE
+
+A host that drives animations overrides attributes with TrySetAnimationValue
+and later has to put back exactly what the document had. Take a snapshot
+BEFORE the first override and restore it afterwards:
+
+    SvgAttributeSnapshot SvgElement.CaptureAttribute(string attributeName)
+    void SvgElement.RestoreAttribute(SvgAttributeSnapshot snapshot)
+
+    public sealed class SvgAttributeSnapshot
+        SvgElement Element { get; }      // only this element can restore it
+        string AttributeName { get; }
+        bool IsPresent { get; }          // the element set it itself (typed or
+                                         //   custom); inherited/default = false
+        object Value { get; }            // the stored value: typed (SvgUnit,
+                                         //   SvgPaintServer, ...) or, for an
+                                         //   unmodelled attribute, the string
+        string Text { get; }             // the stored value as text (what
+                                         //   TryGetAttribute reported), or null
+
+    var circle = doc.GetElementById<SvgCircle>("c");
+    var original = circle.CaptureAttribute("r");     // before animating
+    circle.TrySetAnimationValue("r", "12.5");        // each frame: raw text
+    ...
+    circle.RestoreAttribute(original);               // animation finished
+
+What RestoreAttribute does:
+  - Present: stores the captured value again - the same instance, set through
+    the typed property, so properties that keep state besides the attribute
+    collection (shape geometry such as SvgCircle.Radius, SvgRectangle.X,
+    pattern and fragment positions, text x/y lists) are restored too.
+  - Not present: removes the attribute again, so the element inherits or
+    defaults exactly as before, and puts such property state back to what it
+    reported at capture time.
+  - Custom (unmodelled) attributes are restored or removed the same way.
+  - It can be called more than once. A snapshot from another element throws
+    ArgumentException.
+
+ClearAnimationValue is NOT a restore: it only removes the attribute from the
+typed collection (the value is no longer set or written), and a property with
+such extra state keeps reporting the last value assigned. Use it only when you
+mean "unset".
+
+Text and "raw" values: the parser converts attribute text into typed values
+and does not keep the characters the document was written with. Text is the
+stored value's string form (fill="red" reads back as "#ff0000"). To set an
+attribute from text, pass the text to TrySetAnimationValue; it converts with
+the attribute's own type converter. Its result is true for every attribute
+the element models, even when the text fails to convert (the value is then
+left unchanged), and false for an attribute it does not model.
 
 
 TRANSFORMS
@@ -1296,6 +1375,54 @@ INTERFACES (THE ISvg* CONTRACTS)
         implementation to SvgElement.RegisterEvents / UnregisterEvents.
 
 
+ROBUSTNESS: REFERENCE CYCLES AND NESTING LIMITS
+-----------------------------------------------
+A malformed or hostile document cannot overflow the stack inside this
+library (a stack overflow cannot be caught and ends the process). The limits
+are public constants:
+
+    public static class SvgLimits
+        const int MaxElementNestingDepth    // deepest element nesting a loader
+                                            //   accepts (root <svg> = 1); the
+                                            //   resvg/usvg default
+        const int MaxReferenceChainLength   // longest gradient xlink:href chain
+                                            //   followed; also caps nested CSS
+                                            //   @import chains
+        const int MaxParentChainLength      // longest Parent chain walked; only a
+                                            //   corrupted (looping) chain or an
+                                            //   absurdly deep code-built tree
+                                            //   reaches it
+
+What that means in practice:
+  - Gradient xlink:href cycles (a gradient that references itself, A -> B -> A,
+    longer loops): every gradient property (x1/y1/x2/y2, cx/cy/r/fx/fy/fr,
+    gradientUnits, spreadMethod, gradientTransform) follows the chain until it
+    returns to a gradient already being resolved; there the reference is
+    ignored and that gradient's own or initial value is used - what the SVG
+    specification prescribes for an invalid reference. A chain longer than
+    MaxReferenceChainLength is cut the same way. No exception is thrown.
+  - color="currentColor" (currentColor on the color property itself) means
+    "inherit" and resolves to the parent's color.
+  - A document nested deeper than MaxElementNestingDepth fails to load with
+    SvgException, from every loader. Real documents are nowhere near it.
+  - Inherited-property lookups, OwnerDocument, DeepCopy, FlushStyles(true),
+    FindSvgElementsOf / FindSvgElementOf, Descendants and ApplyRecursive do
+    not recurse, so they handle trees of any depth (including trees built in
+    code). Writing (Write / GetXML) recurses and throws
+    InvalidOperationException for a code-built tree deeper than
+    MaxElementNestingDepth.
+  - Children.Add / Insert throw InvalidOperationException when the element
+    being added is the new parent itself or one of its ancestors.
+  - Nested CSS @import cycles are skipped (and chains longer than
+    MaxReferenceChainLength are cut) by the browser-compatibility loader.
+
+What a renderer built on this model must still guard itself (the library
+stores these references but never follows them): <use> chains back to an
+ancestor, pattern content that paints with its own pattern, a filter, mask,
+clip path or marker whose content references itself, textPath/tref targets,
+and cross-document references. Walk them with a visited set.
+
+
 ATTRIBUTES, ID MANAGEMENT AND EXTENSIBILITY
 -------------------------------------------
 SvgAttributeAttribute : Attribute -- marks a CLR property as an SVG attribute.
@@ -1754,11 +1881,13 @@ Example 10: Read the animation elements without running them
     }
 
     // Nothing animates on its own. To drive a frame yourself, push a value
-    // into the target element by attribute name:
+    // into the target element by attribute name, and restore the document's
+    // value when the animation ends:
     var circle = doc.GetElementById<SvgCircle>("c");
-    circle.TrySetAnimationValue("r", new SvgUnit(12.5f));
-    var current = circle.GetAnimationValue("r");
-    circle.ClearAnimationValue("r");
+    var original = circle.CaptureAttribute("r");
+    circle.TrySetAnimationValue("r", "12.5");
+    var current = circle.GetAnimationValue("r");      // SvgUnit 12.5
+    circle.RestoreAttribute(original);                // r is 5 again
 
 
 ================================================================================
@@ -1875,9 +2004,11 @@ COMMON PITFALLS TO AVOID
    SvgElement.ElementName and SvgElement.Attributes are protected internal.
    From a consumer assembly use the CLR type (`is SvgRectangle`,
    `OfType<SvgPath>()`, `GetType().Name`), ContainsAttribute /
-   TryGetAttribute for raw attribute strings, CustomAttributes for anything
-   the library does not model, and NonSvgElement.Name for foreign-namespace
-   tag names.
+   TryGetAttribute for raw attribute strings, CaptureAttribute /
+   RestoreAttribute for an attribute's stored value, CustomAttributes for
+   anything the library does not model, and NonSvgElement.Name for
+   foreign-namespace tag names. Reaching the collection (or the private
+   parent field) by reflection is never needed.
 
 4. DO NOT write [SvgAttribute("x")] with one argument in your own code --
    that constructor is internal. Use the two-argument form:
@@ -1967,7 +2098,26 @@ COMMON PITFALLS TO AVOID
 
 24. DO NOT expect the animation elements to animate. They are parsed and
     re-serialized; the timeline is yours to run, via
-    TrySetAnimationValue / GetAnimationValue / ClearAnimationValue.
+    TrySetAnimationValue / GetAnimationValue / CaptureAttribute /
+    RestoreAttribute.
+
+25. DO NOT undo an animation override with ClearAnimationValue. It removes
+    the attribute instead of restoring the document's value, and shape
+    geometry keeps the overriding value. Capture the attribute before the
+    first override and RestoreAttribute it afterwards.
+
+26. DO NOT treat TrySetAnimationValue returning true as "the value was
+    applied". It is true for every attribute the element models, even when
+    the text does not convert.
+
+27. DO NOT follow <use>, pattern, filter, mask, clip-path, marker, textPath
+    or tref references recursively without a visited set in your renderer.
+    The library guards its own reference following (gradient xlink:href,
+    currentColor, CSS @import) and its tree walks, but it never follows
+    these references itself - see ROBUSTNESS above.
+
+28. DO NOT expect a document nested deeper than
+    SvgLimits.MaxElementNestingDepth to load; it throws SvgException.
 
 
 ================================================================================
@@ -2147,6 +2297,13 @@ Add unique-id child: element.Children.AddAndForceUniqueID(child)
 Add style:          element.AddStyle(name, value, specificity)
 Flush styles:       document.FlushStyles(true)
 Walk and mutate:    element.ApplyRecursive(e => { ... })
+Snapshot attribute: var s = element.CaptureAttribute("r")
+Restore attribute:  element.RestoreAttribute(s)
+Temporary parent:   element.WithTemporaryParent(host, () => ...)
+Detached parent:    helper.SetDetachedParent(anchor)
+
+--- Limits ---
+SvgLimits.MaxElementNestingDepth, MaxReferenceChainLength, MaxParentChainLength
 
 --- Data types ---
 Unit:               new SvgUnit(SvgUnitType.Pixel, 10f)  /  new SvgUnit(10f)

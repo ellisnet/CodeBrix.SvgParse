@@ -81,7 +81,7 @@ public sealed class SvgAttributeCollection : Dictionary<string, object>
 
         if (inherited || inherit)
         {
-            var parentAttribute = _owner.Parent?.Attributes.GetInheritedAttribute<object>(attributeName, inherited);
+            var parentAttribute = GetAncestorAttribute(attributeName, inherited); //was previously: _owner.Parent?.Attributes.GetInheritedAttribute<object>(attributeName, inherited);
             if (parentAttribute != null)
             {
                 // Only inherited currentColor paint servers need to be cloned. The deep copy
@@ -92,6 +92,53 @@ public sealed class SvgAttributeCollection : Dictionary<string, object>
         }
 
         return defaultValue;
+    }
+
+    // CodeBrix change: upstream asked the parent's collection recursively (one call per ancestor), so reading an
+    // inherited property deep in a tree used stack in proportion to the nesting depth, and a parent chain that
+    // loops back on itself overflowed the stack. This walks the same ancestors in a loop and applies, at each
+    // ancestor, exactly the rules GetInheritedAttribute applies to its own value: a concrete value ends the
+    // walk, "inherit" (or a deferred paint server that resolves to inherit) continues it, and an absent value
+    // continues it only when the attribute is an inherited property.
+    private object GetAncestorAttribute(string attributeName, bool inherited)
+    {
+        var steps = 0;
+        for (var ancestor = _owner.Parent; ancestor != null; ancestor = ancestor.Parent)
+        {
+            var attributes = ancestor.Attributes;
+            var inherit = false;
+            if (attributes.TryGetValue(attributeName, out var result))
+            {
+                if (attributes.IsInheritValue(result))
+                {
+                    inherit = true;
+                }
+                else if (result is SvgDeferredPaintServer deferred)
+                {
+                    var server = SvgDeferredPaintServer.TryGet<SvgPaintServer>(deferred, attributes._owner);
+                    if (server == SvgPaintServer.Inherit)
+                        inherit = true;
+                    else
+                        return result;
+                }
+                else
+                {
+                    return result;
+                }
+            }
+
+            if (!(inherited || inherit))
+            {
+                return null;
+            }
+
+            if (++steps > SvgLimits.MaxParentChainLength)
+            {
+                throw SvgLimits.CreateParentChainTooLongException();
+            }
+        }
+
+        return null;
     }
 
     private static object CloneInheritedCurrentColorPaintServer(object value)

@@ -37,7 +37,7 @@ public partial class SvgGlyph : SvgPathBasedElement, ISvgPathElement
     [SvgAttribute("horiz-adv-x")]
     public float HorizAdvX
     {
-        get { return GetAttribute("horiz-adv-x", true, Parents.OfType<SvgFont>().First().HorizAdvX); }
+        get { return GetAttribute("horiz-adv-x", true, Parents.OfType<SvgFont>().FirstOrDefault()?.HorizAdvX ?? 0f); } //was previously: Parents.OfType<SvgFont>().First().HorizAdvX (threw when the glyph is not inside a <font>
         set { Attributes["horiz-adv-x"] = value; }
     }
 
@@ -53,7 +53,7 @@ public partial class SvgGlyph : SvgPathBasedElement, ISvgPathElement
     [SvgAttribute("vert-adv-y")]
     public float VertAdvY
     {
-        get { return GetAttribute("vert-adv-y", true, Parents.OfType<SvgFont>().First().VertAdvY); }
+        get { return GetAttribute("vert-adv-y", true, Parents.OfType<SvgFont>().FirstOrDefault()?.VertAdvY ?? 0f); } //was previously: Parents.OfType<SvgFont>().First().VertAdvY (threw when the glyph is not inside a <font>
         set { Attributes["vert-adv-y"] = value; }
     }
 
@@ -61,7 +61,7 @@ public partial class SvgGlyph : SvgPathBasedElement, ISvgPathElement
     [SvgAttribute("vert-origin-x")]
     public float VertOriginX
     {
-        get { return GetAttribute("vert-origin-x", true, Parents.OfType<SvgFont>().First().VertOriginX); }
+        get { return GetAttribute("vert-origin-x", true, Parents.OfType<SvgFont>().FirstOrDefault()?.VertOriginX ?? 0f); } //was previously: Parents.OfType<SvgFont>().First().VertOriginX (threw when the glyph is not inside a <font>
         set { Attributes["vert-origin-x"] = value; }
     }
 
@@ -69,7 +69,7 @@ public partial class SvgGlyph : SvgPathBasedElement, ISvgPathElement
     [SvgAttribute("vert-origin-y")]
     public float VertOriginY
     {
-        get { return GetAttribute("vert-origin-y", true, Parents.OfType<SvgFont>().First().VertOriginY); }
+        get { return GetAttribute("vert-origin-y", true, Parents.OfType<SvgFont>().FirstOrDefault()?.VertOriginY ?? 0f); } //was previously: Parents.OfType<SvgFont>().First().VertOriginY (threw when the glyph is not inside a <font>
         set { Attributes["vert-origin-y"] = value; }
     }
 

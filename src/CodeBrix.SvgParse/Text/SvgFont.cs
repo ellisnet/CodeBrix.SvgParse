@@ -35,7 +35,7 @@ public partial class SvgFont : SvgElement
     [SvgAttribute("vert-adv-y")]
     public float VertAdvY
     {
-        get { return GetAttribute("vert-adv-y", true, Children.OfType<SvgFontFace>().First().UnitsPerEm); }
+        get { return GetAttribute("vert-adv-y", true, Children.OfType<SvgFontFace>().FirstOrDefault()?.UnitsPerEm ?? 1000f); } //was previously: Children.OfType<SvgFontFace>().First().UnitsPerEm (threw for a <font> without <font-face>)
         set { Attributes["vert-adv-y"] = value; }
     }
 
@@ -53,7 +53,7 @@ public partial class SvgFont : SvgElement
     {
         get
         {
-            var defaultValue = Children.OfType<SvgFontFace>().First().Attributes["ascent"] as float? ?? 0f;
+            var defaultValue = Children.OfType<SvgFontFace>().FirstOrDefault()?.Attributes["ascent"] as float? ?? 0f; //was previously: Children.OfType<SvgFontFace>().First().Attributes["ascent"] as float? ?? 0f; (threw for a <font> without <font-face>)
             return GetAttribute("vert-origin-y", true, defaultValue);
         }
         set { Attributes["vert-origin-y"] = value; }

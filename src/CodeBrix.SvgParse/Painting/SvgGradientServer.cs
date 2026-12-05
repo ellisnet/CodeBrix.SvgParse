@@ -57,7 +57,7 @@ public abstract partial class SvgGradientServer : SvgPaintServer
     [SvgAttribute("spreadMethod")]
     public SvgGradientSpreadMethod SpreadMethod
     {
-        get { return GetAttribute("spreadMethod", false, SvgDeferredPaintServer.TryGet<SvgGradientServer>(InheritGradient, null)?.SpreadMethod ?? SvgGradientSpreadMethod.Pad); }
+        get { return GetAttribute("spreadMethod", false, GetReferencedValue<SvgGradientServer, SvgGradientSpreadMethod>(static g => g.SpreadMethod, SvgGradientSpreadMethod.Pad)); } //was previously: SvgDeferredPaintServer.TryGet<SvgGradientServer>(InheritGradient, null)?.SpreadMethod ?? SvgGradientSpreadMethod.Pad
         set { Attributes["spreadMethod"] = value; }
     }
 
@@ -65,7 +65,7 @@ public abstract partial class SvgGradientServer : SvgPaintServer
     [SvgAttribute("gradientUnits")]
     public SvgCoordinateUnits GradientUnits
     {
-        get { return GetAttribute("gradientUnits", false, SvgDeferredPaintServer.TryGet<SvgGradientServer>(InheritGradient, null)?.GradientUnits ?? SvgCoordinateUnits.ObjectBoundingBox); }
+        get { return GetAttribute("gradientUnits", false, GetReferencedValue<SvgGradientServer, SvgCoordinateUnits>(static g => g.GradientUnits, SvgCoordinateUnits.ObjectBoundingBox)); } //was previously: SvgDeferredPaintServer.TryGet<SvgGradientServer>(InheritGradient, null)?.GradientUnits ?? SvgCoordinateUnits.ObjectBoundingBox
         set { Attributes["gradientUnits"] = value; }
     }
 
@@ -81,7 +81,7 @@ public abstract partial class SvgGradientServer : SvgPaintServer
     [SvgAttribute("gradientTransform")]
     public SvgTransformCollection GradientTransform
     {
-        get { return GetAttribute("gradientTransform", false, SvgDeferredPaintServer.TryGet<SvgGradientServer>(InheritGradient, null)?.GradientTransform); }
+        get { return GetAttribute("gradientTransform", false, GetReferencedValue<SvgGradientServer, SvgTransformCollection>(static g => g.GradientTransform, null)); } //was previously: SvgDeferredPaintServer.TryGet<SvgGradientServer>(InheritGradient, null)?.GradientTransform
         set { Attributes["gradientTransform"] = value; }
     }
 
@@ -120,12 +120,62 @@ public abstract partial class SvgGradientServer : SvgPaintServer
         return (float)Math.Sqrt(Math.Pow(vector.X, 2) + Math.Pow(vector.Y, 2));
     }
 
+    // The gradients whose xlink:href fallback is being read on this thread, outermost first. A gradient that is
+    // asked for a referenced value while it is already in this set has closed a reference cycle.
+    [ThreadStatic]
+    private static HashSet<SvgGradientServer> _gradientsResolvingReference;
+
+    /// <summary>
+    /// Reads a value from the gradient that this gradient's <c>xlink:href</c> references, for use as the
+    /// fallback of one of its own attributes.
+    /// </summary>
+    /// <remarks>
+    /// CodeBrix change: upstream read <c>TryGet&lt;T&gt;(InheritGradient, null)?.Property</c> directly, so a
+    /// gradient that references itself, or a cycle of gradients, recursed until the stack overflowed. When the
+    /// reference chain returns to a gradient that is already being resolved, or grows beyond
+    /// <see cref="SvgLimits.MaxReferenceChainLength"/>, the reference is ignored at that point and
+    /// <paramref name="fallback"/> (the attribute's initial value) is used, as the SVG specification prescribes
+    /// for an invalid reference.
+    /// </remarks>
+    /// <typeparam name="TGradient">The gradient type the referenced value can come from.</typeparam>
+    /// <typeparam name="TValue">The type of the value.</typeparam>
+    /// <param name="read">Reads the value from the referenced gradient.</param>
+    /// <param name="fallback">The value to use when there is no usable reference.</param>
+    /// <returns>The referenced gradient's value, or <paramref name="fallback"/>.</returns>
+    private protected TValue GetReferencedValue<TGradient, TValue>(Func<TGradient, TValue> read, TValue fallback)
+        where TGradient : SvgGradientServer
+    {
+        var referenced = SvgDeferredPaintServer.TryGet<TGradient>(InheritGradient, null);
+        if (referenced == null)
+        {
+            return fallback;
+        }
+
+        var resolving = _gradientsResolvingReference ??= new HashSet<SvgGradientServer>(ReferenceEqualityComparer.Instance);
+        if (resolving.Count >= SvgLimits.MaxReferenceChainLength || !resolving.Add(this))
+        {
+            return fallback;
+        }
+
+        try
+        {
+            return read(referenced);
+        }
+        finally
+        {
+            resolving.Remove(this);
+        }
+    }
+
     private void LoadStops(SvgVisualElement parent)
     {
         Stops.RemoveAll(s => s.Parent != this);
 
+        // CodeBrix change: the upstream loop followed xlink:href without a visited set, so a cycle of
+        // gradients without stops looped forever.
+        var visited = new HashSet<SvgGradientServer>(ReferenceEqualityComparer.Instance);
         var gradient = this;
-        while (gradient?.Stops.Count == 0)
+        while (gradient?.Stops.Count == 0 && visited.Add(gradient))
         {
             gradient = SvgDeferredPaintServer.TryGet<SvgGradientServer>(gradient.InheritGradient, parent);
         }
