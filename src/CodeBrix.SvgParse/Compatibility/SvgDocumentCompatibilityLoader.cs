@@ -147,6 +147,15 @@ public static class SvgDocumentCompatibilityLoader
 
         while (reader.Read())
         {
+            // CodeBrix change: a nesting limit, enforced outside the per-node try/catch below so it is not
+            // swallowed. Everything that later walks the tree recursively (serialization here, and every
+            // renderer built on this model) stays within a bounded depth.
+            if (reader.NodeType == XmlNodeType.Element && elementStack.Count >= SvgLimits.MaxElementNestingDepth)
+            {
+                throw new SvgException(
+                    "The document nests elements deeper than SvgLimits.MaxElementNestingDepth (" + SvgLimits.MaxElementNestingDepth + ").");
+            }
+
             try
             {
                 switch (reader.NodeType)

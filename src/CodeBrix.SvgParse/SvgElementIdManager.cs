@@ -166,7 +166,9 @@ public class SvgElementIdManager
             return id;
         }
 
-        if (this._idValueMap.ContainsKey(id))
+        // CodeBrix change: upstream called EnsureValidId(id, true) recursively for every suffix already taken, so a
+        // document with many elements sharing one id recursed once per duplicate. The same suffix search is a loop.
+        while (this._idValueMap.ContainsKey(id))
         {
             if (autoForceUniqueID)
             {
@@ -182,7 +184,7 @@ public class SvgElementIdManager
                     id += "#1";
                 }
 
-                return EnsureValidId(id, true);
+                continue; //was previously: return EnsureValidId(id, true);
             }
             throw new SvgIDExistsException("An element with the same ID already exists: '" + id + "'.");
         }

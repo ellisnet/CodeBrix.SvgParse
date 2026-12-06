@@ -111,6 +111,23 @@ public sealed class SvgElementCollection : IList<SvgElement>
     {
         if (!this._mock)
         {
+            // CodeBrix change: adding an element to its own subtree (itself, or an ancestor of the owner) turned
+            // the tree into a cycle that every later traversal, copy or inherited-attribute lookup followed
+            // forever; it is now refused.
+            var steps = 0;
+            for (var ancestor = this._owner; ancestor != null; ancestor = ancestor.Parent)
+            {
+                if (ReferenceEquals(ancestor, item))
+                {
+                    throw new InvalidOperationException("An element cannot be added to its own subtree: the element is the new parent itself or one of its ancestors.");
+                }
+
+                if (++steps > SvgLimits.MaxParentChainLength)
+                {
+                    throw SvgLimits.CreateParentChainTooLongException();
+                }
+            }
+
             if (this._owner.OwnerDocument != null)
             {
                 this._owner.OwnerDocument.IdManager.AddAndForceUniqueID(item, sibling, autoForceUniqueID, logElementOldIDNewID);
@@ -197,7 +214,24 @@ public sealed class SvgElementCollection : IList<SvgElement>
     /// <returns></returns>
     public IEnumerable<T> FindSvgElementsOf<T>() where T : SvgElement
     {
-        return _elements.Where(x => x is T).Select(x => x as T).Concat(_elements.SelectMany(x => x.Children.FindSvgElementsOf<T>()));
+        //was previously: return _elements.Where(x => x is T).Select(x => x as T).Concat(_elements.SelectMany(x => x.Children.FindSvgElementsOf<T>()));
+        // CodeBrix change: the nested Concat/SelectMany iterators recursed once per nesting level while
+        // enumerating. Same order without recursion: each collection's own matches, then each child's
+        // collection in turn, depth first.
+        var pending = new Stack<SvgElementCollection>();
+        pending.Push(this);
+        while (pending.Count > 0)
+        {
+            var collection = pending.Pop();
+            foreach (var element in collection._elements)
+            {
+                if (element is T match)
+                    yield return match;
+            }
+
+            for (var i = collection._elements.Count - 1; i >= 0; i--)
+                pending.Push(collection._elements[i].Children);
+        }
     }
 
     /// <summary>
@@ -207,7 +241,9 @@ public sealed class SvgElementCollection : IList<SvgElement>
     /// <returns></returns>
     public T FindSvgElementOf<T>() where T : SvgElement
     {
-        return _elements.OfType<T>().FirstOrDefault() ?? _elements.Select(x => x.Children.FindSvgElementOf<T>()).FirstOrDefault<T>(x => x != null);
+        //was previously: return _elements.OfType<T>().FirstOrDefault() ?? _elements.Select(x => x.Children.FindSvgElementOf<T>()).FirstOrDefault<T>(x => x != null);
+        // CodeBrix change: same search order as FindSvgElementsOf, without recursion.
+        return FindSvgElementsOf<T>().FirstOrDefault();
     }
 
     /// <summary>Gets or sets the GetSvgElementOf.</summary>

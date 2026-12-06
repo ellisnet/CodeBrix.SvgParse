@@ -1176,7 +1176,9 @@ internal static class SvgCssCompatibilityProcessor
         // Cycle protection is scoped to the currently expanding import chain so repeated imports in
         // separate top-level <style> blocks still participate in cascade order like they do in a
         // browser.
-        if (!importChain.Add(stylesheetUri.AbsoluteUri))
+        // CodeBrix change: each nested @import recurses once (AppendExpandedStyles), so the chain length is capped
+        // as well; an import beyond the cap is skipped like a cyclic one.
+        if (importChain.Count >= SvgLimits.MaxReferenceChainLength || !importChain.Add(stylesheetUri.AbsoluteUri))
         {
             return null;
         }

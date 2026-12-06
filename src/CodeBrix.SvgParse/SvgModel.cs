@@ -27,6 +27,8 @@ internal interface ISvgPropertyDescriptor
     Type Type { get; }
     object GetValue(object component);
     void SetValue(object component, ITypeDescriptorContext context, CultureInfo culture, object value);
+    // CodeBrix addition: assigns an already-typed value through the property setter, bypassing the converter.
+    void SetTypedValue(object component, object value);
 }
 
 internal class SvgPropertyDescriptor<T, TU> : ISvgPropertyDescriptor
@@ -61,5 +63,10 @@ internal class SvgPropertyDescriptor<T, TU> : ISvgPropertyDescriptor
         {
             Setter((T)component, (TU)Converter.ConvertFrom(context, culture, value));
         }
+    }
+
+    public void SetTypedValue(object component, object value)
+    {
+        Setter((T)component, (TU)value);
     }
 }

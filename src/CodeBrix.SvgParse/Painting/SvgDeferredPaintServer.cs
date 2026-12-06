@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Text;
@@ -25,6 +26,10 @@ namespace CodeBrix.SvgParse; //Was previously: namespace Svg;
 public partial class SvgDeferredPaintServer : SvgPaintServer
 {
     private bool _serverLoaded;
+
+    // The currentColor servers being resolved on this thread (CodeBrix: guards color="currentColor").
+    [ThreadStatic]
+    private static HashSet<SvgDeferredPaintServer> _currentColorServersResolving;
 
     private SvgPaintServer _concreteServer;
     private SvgPaintServer _fallbackServer;
@@ -99,10 +104,34 @@ public partial class SvgDeferredPaintServer : SvgPaintServer
         {
             if (DeferredId == "currentColor")
             {
-                var colorElement = styleOwner.ParentsAndSelf.OfType<SvgElement>().FirstOrDefault(
-                    e => e.Color != None && e.Color != NotSet && e.Color != Inherit);
+                // CodeBrix change: color="currentColor" makes the color property's own value this deferred
+                // server, so reading e.Color below re-entered EnsureServer on the same instance until the
+                // stack overflowed. A re-entered resolution now reports "inherit" (see TryGet), which is what
+                // currentColor means on the color property itself.
+                var resolving = _currentColorServersResolving ??= new HashSet<SvgDeferredPaintServer>(ReferenceEqualityComparer.Instance);
+                if (!resolving.Add(this))
+                {
+                    return;
+                }
 
-                _concreteServer = colorElement?.Color;
+                try
+                {
+                    var colorElement = styleOwner.ParentsAndSelf.OfType<SvgElement>().FirstOrDefault(
+                        e => e.Color != None && e.Color != NotSet && e.Color != Inherit);
+
+                    _concreteServer = colorElement?.Color;
+
+                    // A color property that is itself currentColor resolves to the inherited color; hand out that
+                    // color rather than the nested deferred server.
+                    if (_concreteServer is SvgDeferredPaintServer nested && string.Equals(nested.DeferredId, "currentColor", StringComparison.Ordinal))
+                    {
+                        _concreteServer = TryGet<SvgPaintServer>(nested, colorElement);
+                    }
+                }
+                finally
+                {
+                    resolving.Remove(this);
+                }
             }
             else
             {
@@ -185,6 +214,12 @@ public partial class SvgDeferredPaintServer : SvgPaintServer
 
         var deferred = (SvgDeferredPaintServer)server;
         deferred.EnsureServer(parent);
+        if (!deferred._serverLoaded && _currentColorServersResolving?.Contains(deferred) == true)
+        {
+            // Re-entered while this currentColor server is being resolved (color="currentColor"): inherit.
+            return Inherit as T;
+        }
+
         return (deferred._concreteServer ?? deferred._fallbackServer) as T;
     }
 }

@@ -9,7 +9,7 @@ public partial class SvgLinearGradientServer : SvgGradientServer
     [SvgAttribute("x1")]
     public SvgUnit X1
     {
-        get { return GetAttribute("x1", false, SvgDeferredPaintServer.TryGet<SvgLinearGradientServer>(InheritGradient, null)?.X1 ?? new SvgUnit(SvgUnitType.Percentage, 0f)); }
+        get { return GetAttribute("x1", false, GetReferencedValue<SvgLinearGradientServer, SvgUnit>(static g => g.X1, new SvgUnit(SvgUnitType.Percentage, 0f))); } //was previously: SvgDeferredPaintServer.TryGet<SvgLinearGradientServer>(InheritGradient, null)?.X1 ?? new SvgUnit(SvgUnitType.Percentage, 0f)
         set { Attributes["x1"] = value; }
     }
 
@@ -17,7 +17,7 @@ public partial class SvgLinearGradientServer : SvgGradientServer
     [SvgAttribute("y1")]
     public SvgUnit Y1
     {
-        get { return GetAttribute("y1", false, SvgDeferredPaintServer.TryGet<SvgLinearGradientServer>(InheritGradient, null)?.Y1 ?? new SvgUnit(SvgUnitType.Percentage, 0f)); }
+        get { return GetAttribute("y1", false, GetReferencedValue<SvgLinearGradientServer, SvgUnit>(static g => g.Y1, new SvgUnit(SvgUnitType.Percentage, 0f))); } //was previously: SvgDeferredPaintServer.TryGet<SvgLinearGradientServer>(InheritGradient, null)?.Y1 ?? new SvgUnit(SvgUnitType.Percentage, 0f)
         set { Attributes["y1"] = value; }
     }
 
@@ -25,7 +25,7 @@ public partial class SvgLinearGradientServer : SvgGradientServer
     [SvgAttribute("x2")]
     public SvgUnit X2
     {
-        get { return GetAttribute("x2", false, SvgDeferredPaintServer.TryGet<SvgLinearGradientServer>(InheritGradient, null)?.X2 ?? new SvgUnit(SvgUnitType.Percentage, 100f)); }
+        get { return GetAttribute("x2", false, GetReferencedValue<SvgLinearGradientServer, SvgUnit>(static g => g.X2, new SvgUnit(SvgUnitType.Percentage, 100f))); } //was previously: SvgDeferredPaintServer.TryGet<SvgLinearGradientServer>(InheritGradient, null)?.X2 ?? new SvgUnit(SvgUnitType.Percentage, 100f)
         set { Attributes["x2"] = value; }
     }
 
@@ -33,7 +33,7 @@ public partial class SvgLinearGradientServer : SvgGradientServer
     [SvgAttribute("y2")]
     public SvgUnit Y2
     {
-        get { return GetAttribute("y2", false, SvgDeferredPaintServer.TryGet<SvgLinearGradientServer>(InheritGradient, null)?.Y2 ?? new SvgUnit(SvgUnitType.Percentage, 0f)); }
+        get { return GetAttribute("y2", false, GetReferencedValue<SvgLinearGradientServer, SvgUnit>(static g => g.Y2, new SvgUnit(SvgUnitType.Percentage, 0f))); } //was previously: SvgDeferredPaintServer.TryGet<SvgLinearGradientServer>(InheritGradient, null)?.Y2 ?? new SvgUnit(SvgUnitType.Percentage, 0f)
         set { Attributes["y2"] = value; }
     }
 

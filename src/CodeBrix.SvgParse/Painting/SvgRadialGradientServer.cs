@@ -9,7 +9,7 @@ public partial class SvgRadialGradientServer : SvgGradientServer
     [SvgAttribute("cx")]
     public SvgUnit CenterX
     {
-        get { return GetAttribute("cx", false, SvgDeferredPaintServer.TryGet<SvgRadialGradientServer>(InheritGradient, null)?.CenterX ?? new SvgUnit(SvgUnitType.Percentage, 50f)); }
+        get { return GetAttribute("cx", false, GetReferencedValue<SvgRadialGradientServer, SvgUnit>(static g => g.CenterX, new SvgUnit(SvgUnitType.Percentage, 50f))); } //was previously: SvgDeferredPaintServer.TryGet<SvgRadialGradientServer>(InheritGradient, null)?.CenterX ?? new SvgUnit(SvgUnitType.Percentage, 50f)
         set { Attributes["cx"] = value; }
     }
 
@@ -17,7 +17,7 @@ public partial class SvgRadialGradientServer : SvgGradientServer
     [SvgAttribute("cy")]
     public SvgUnit CenterY
     {
-        get { return GetAttribute("cy", false, SvgDeferredPaintServer.TryGet<SvgRadialGradientServer>(InheritGradient, null)?.CenterY ?? new SvgUnit(SvgUnitType.Percentage, 50f)); }
+        get { return GetAttribute("cy", false, GetReferencedValue<SvgRadialGradientServer, SvgUnit>(static g => g.CenterY, new SvgUnit(SvgUnitType.Percentage, 50f))); } //was previously: SvgDeferredPaintServer.TryGet<SvgRadialGradientServer>(InheritGradient, null)?.CenterY ?? new SvgUnit(SvgUnitType.Percentage, 50f)
         set { Attributes["cy"] = value; }
     }
 
@@ -25,7 +25,7 @@ public partial class SvgRadialGradientServer : SvgGradientServer
     [SvgAttribute("r")]
     public SvgUnit Radius
     {
-        get { return GetAttribute("r", false, SvgDeferredPaintServer.TryGet<SvgRadialGradientServer>(InheritGradient, null)?.Radius ?? new SvgUnit(SvgUnitType.Percentage, 50f)); }
+        get { return GetAttribute("r", false, GetReferencedValue<SvgRadialGradientServer, SvgUnit>(static g => g.Radius, new SvgUnit(SvgUnitType.Percentage, 50f))); } //was previously: SvgDeferredPaintServer.TryGet<SvgRadialGradientServer>(InheritGradient, null)?.Radius ?? new SvgUnit(SvgUnitType.Percentage, 50f)
         set { Attributes["r"] = value; }
     }
 
@@ -35,7 +35,7 @@ public partial class SvgRadialGradientServer : SvgGradientServer
     {
         get
         {
-            var value = GetAttribute("fx", false, SvgDeferredPaintServer.TryGet<SvgRadialGradientServer>(InheritGradient, null)?.FocalX ?? SvgUnit.None);
+            var value = GetAttribute("fx", false, GetReferencedValue<SvgRadialGradientServer, SvgUnit>(static g => g.FocalX, SvgUnit.None)); //was previously: SvgDeferredPaintServer.TryGet<SvgRadialGradientServer>(InheritGradient, null)?.FocalX ?? SvgUnit.None
             if (value.IsEmpty || value.IsNone)
                 value = CenterX;
             return value;
@@ -49,7 +49,7 @@ public partial class SvgRadialGradientServer : SvgGradientServer
     {
         get
         {
-            var value = GetAttribute("fy", false, SvgDeferredPaintServer.TryGet<SvgRadialGradientServer>(InheritGradient, null)?.FocalY ?? SvgUnit.None);
+            var value = GetAttribute("fy", false, GetReferencedValue<SvgRadialGradientServer, SvgUnit>(static g => g.FocalY, SvgUnit.None)); //was previously: SvgDeferredPaintServer.TryGet<SvgRadialGradientServer>(InheritGradient, null)?.FocalY ?? SvgUnit.None
             if (value.IsEmpty || value.IsNone)
                 value = CenterY;
             return value;
@@ -61,7 +61,7 @@ public partial class SvgRadialGradientServer : SvgGradientServer
     [SvgAttribute("fr")]
     public SvgUnit FocalRadius
     {
-        get { return GetAttribute("fr", false, SvgDeferredPaintServer.TryGet<SvgRadialGradientServer>(InheritGradient, null)?.FocalRadius ?? new SvgUnit(SvgUnitType.Percentage, 0f)); }
+        get { return GetAttribute("fr", false, GetReferencedValue<SvgRadialGradientServer, SvgUnit>(static g => g.FocalRadius, new SvgUnit(SvgUnitType.Percentage, 0f))); } //was previously: SvgDeferredPaintServer.TryGet<SvgRadialGradientServer>(InheritGradient, null)?.FocalRadius ?? new SvgUnit(SvgUnitType.Percentage, 0f)
         set { Attributes["fr"] = value; }
     }
 

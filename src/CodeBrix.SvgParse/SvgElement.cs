@@ -52,8 +52,25 @@ public abstract partial class SvgElement : ISvgElement, ISvgTransformable, IClon
     {
         FlushStyles();
         if (children)
-            foreach (var child in Children)
-                child.FlushStyles(children);
+        {
+            // CodeBrix change: upstream recursed (child.FlushStyles(children)) once per nesting level. The same
+            // depth-first, document-order walk now uses an explicit stack so deep trees cannot overflow it.
+            var pending = new Stack<SvgElement>();
+            PushChildrenReversed(pending, this);
+            while (pending.Count > 0)
+            {
+                var element = pending.Pop();
+                element.FlushStyles();
+                PushChildrenReversed(pending, element);
+            }
+        }
+    }
+
+    private static void PushChildrenReversed(Stack<SvgElement> pending, SvgElement element)
+    {
+        var children = element.Children;
+        for (var i = children.Count - 1; i >= 0; i--)
+            pending.Push(children[i]);
     }
 
     private void FlushStyles()
@@ -82,7 +99,7 @@ public abstract partial class SvgElement : ISvgElement, ISvgTransformable, IClon
     {
         if (this.Attributes.TryGetValue(name, out object objValue))
         {
-            value = objValue.ToString();
+            value = objValue?.ToString(); //was previously: objValue.ToString(); (threw NullReferenceException for an attribute stored as null)
             return true;
         }
         if (this.CustomAttributes.TryGetValue(name, out value)) return true;
@@ -272,17 +289,20 @@ public abstract partial class SvgElement : ISvgElement, ISvgTransformable, IClon
     {
         get
         {
-            if (this is SvgDocument)
+            // CodeBrix change: upstream recursed (Parent.OwnerDocument) once per ancestor, which cost stack in
+            // proportion to the nesting depth on every child added while parsing. The same ancestor walk is now a
+            // loop, bounded by SvgLimits.MaxParentChainLength so a parent chain that loops back on itself throws
+            // instead of overflowing the stack.
+            var steps = 0;
+            for (var current = this; current != null; current = current.Parent)
             {
-                return this as SvgDocument;
+                if (current is SvgDocument document)
+                    return document;
+                if (++steps > SvgLimits.MaxParentChainLength)
+                    throw SvgLimits.CreateParentChainTooLongException();
             }
-            else
-            {
-                if (this.Parent != null)
-                    return Parent.OwnerDocument;
-                else
-                    return null;
-            }
+
+            return null;
         }
     }
 
@@ -757,15 +777,38 @@ public abstract partial class SvgElement : ISvgElement, ISvgTransformable, IClon
     /// a factory-constructed XmlWriter will not flush output until it is closed<br/>
     /// (normally via a using statement), or unless the client explicitly calls <see cref="XmlWriter.Flush()"/>.
     /// </remarks>
+    /// <exception cref="InvalidOperationException">The element tree being written is nested deeper than
+    /// <see cref="SvgLimits.MaxElementNestingDepth"/>; only a tree built in code can be.</exception>
     public virtual void Write(XmlWriter writer)
     {
         if (ShouldWriteElement())
         {
-            this.WriteStartElement(writer);
-            this.WriteChildren(writer);
-            this.WriteEndElement(writer);
+            // CodeBrix change: writing recurses once per nesting level (Write -> WriteChildren -> Write), so the
+            // depth is capped at the same limit the loaders enforce, failing with a normal exception rather than
+            // a stack overflow for a tree built in code.
+            if (_writeDepth >= SvgLimits.MaxElementNestingDepth)
+            {
+                throw new InvalidOperationException(
+                    "The element tree is nested deeper than SvgLimits.MaxElementNestingDepth (" + SvgLimits.MaxElementNestingDepth + ") and cannot be written.");
+            }
+
+            _writeDepth++;
+            try
+            {
+                this.WriteStartElement(writer);
+                this.WriteChildren(writer);
+                this.WriteEndElement(writer);
+            }
+            finally
+            {
+                _writeDepth--;
+            }
         }
     }
+
+    // How many elements are being written on this thread, outermost to innermost.
+    [ThreadStatic]
+    private static int _writeDepth;
 
     /// <summary>Gets or sets the WriteChildren(XmlWriter).</summary>
     protected virtual void WriteChildren(XmlWriter writer)
@@ -820,55 +863,107 @@ public abstract partial class SvgElement : ISvgElement, ISvgTransformable, IClon
         return DeepCopy();
     }
 
+    // The elements whose children still have to be copied by the deep copy running on this thread; null when
+    // no deep copy is running. The outermost DeepCopy<T> call owns and drains it.
+    [ThreadStatic]
+    private static Queue<KeyValuePair<SvgElement, SvgElement>> _pendingChildCopies;
+
     /// <summary>Gets or sets the DeepCopy.</summary>
     /// <summary>Creates a deep copy of this element.</summary>
     public virtual SvgElement DeepCopy<T>() where T : SvgElement, new()
     {
-        var newObj = new T
+        // CodeBrix change: upstream copied each child by calling child.DeepCopy() from inside this method, so a
+        // deep copy recursed once per nesting level and a deeply nested document overflowed the stack. Each call
+        // now copies only its own element; the children are queued and copied by the outermost call in a loop.
+        // Subclass overrides keep working unchanged: they still post-process the copy their base call returns,
+        // and the outermost call returns only after the whole subtree has been copied.
+        var pending = _pendingChildCopies;
+        var outermost = pending == null;
+        if (outermost)
         {
-            Content = Content,
-            ElementName = ElementName
-        };
-
-        //if (this.Parent != null)
-        //    this.Parent.Children.Add(newObj);
-
-        foreach (var attribute in Attributes)
-        {
-            var value = attribute.Value is ICloneable ? ((ICloneable)attribute.Value).Clone() : attribute.Value;
-            newObj.Attributes.Add(attribute.Key, value);
+            _pendingChildCopies = pending = new Queue<KeyValuePair<SvgElement, SvgElement>>();
         }
 
-        foreach (var child in Children)
-            newObj.Children.Add(child.DeepCopy());
-
-        foreach (var property in this.GetProperties().Where(x => x.DescriptorType == DescriptorType.Event))
+        try
         {
-            var evt = property.GetValue(this);
-
-            // if someone has registered also register here
-            if (evt != null)
+            var newObj = new T
             {
-                if (property.AttributeName == "MouseDown")
-                    newObj.MouseDown += delegate { };
-                else if (property.AttributeName == "MouseUp")
-                    newObj.MouseUp += delegate { };
-                else if (property.AttributeName == "MouseOver")
-                    newObj.MouseOver += delegate { };
-                else if (property.AttributeName == "MouseOut")
-                    newObj.MouseOut += delegate { };
-                else if (property.AttributeName == "MouseMove")
-                    newObj.MouseMove += delegate { };
-                else if (property.AttributeName == "MouseScroll")
-                    newObj.MouseScroll += delegate { };
-                else if (property.AttributeName == "Click")
-                    newObj.Click += delegate { };
-                else if (property.AttributeName == "Change") // text element
-                    (newObj as SvgText).Change += delegate { };
+                Content = Content,
+                ElementName = ElementName
+            };
+
+            //if (this.Parent != null)
+            //    this.Parent.Children.Add(newObj);
+
+            foreach (var attribute in Attributes)
+            {
+                var value = attribute.Value is ICloneable ? ((ICloneable)attribute.Value).Clone() : attribute.Value;
+                newObj.Attributes.Add(attribute.Key, value);
+            }
+
+            //was previously: foreach (var child in Children) newObj.Children.Add(child.DeepCopy());
+            pending.Enqueue(new KeyValuePair<SvgElement, SvgElement>(this, newObj));
+
+            foreach (var property in this.GetProperties().Where(x => x.DescriptorType == DescriptorType.Event))
+            {
+                var evt = property.GetValue(this);
+
+                // if someone has registered also register here
+                if (evt != null)
+                {
+                    if (property.AttributeName == "MouseDown")
+                        newObj.MouseDown += delegate { };
+                    else if (property.AttributeName == "MouseUp")
+                        newObj.MouseUp += delegate { };
+                    else if (property.AttributeName == "MouseOver")
+                        newObj.MouseOver += delegate { };
+                    else if (property.AttributeName == "MouseOut")
+                        newObj.MouseOut += delegate { };
+                    else if (property.AttributeName == "MouseMove")
+                        newObj.MouseMove += delegate { };
+                    else if (property.AttributeName == "MouseScroll")
+                        newObj.MouseScroll += delegate { };
+                    else if (property.AttributeName == "Click")
+                        newObj.Click += delegate { };
+                    else if (property.AttributeName == "Change") // text element
+                        (newObj as SvgText).Change += delegate { };
+                }
+            }
+            foreach (var attribute in CustomAttributes)
+                newObj.CustomAttributes.Add(attribute.Key, attribute.Value);
+
+            //was previously: the Nodes copy ran here; it needs the copied children, so it now runs in CopyQueuedChildren.
+
+            foreach (var style in _styles)
+                foreach (var pair in style.Value)
+                    newObj.AddStyle(style.Key, pair.Value, pair.Key);
+
+            if (outermost)
+            {
+                while (pending.Count > 0)
+                {
+                    var queued = pending.Dequeue();
+                    queued.Key.CopyQueuedChildren(queued.Value);
+                }
+            }
+
+            return newObj;
+        }
+        finally
+        {
+            if (outermost)
+            {
+                _pendingChildCopies = null;
             }
         }
-        foreach (var attribute in CustomAttributes)
-            newObj.CustomAttributes.Add(attribute.Key, attribute.Value);
+    }
+
+    // Copies this element's children (each copy queues its own children) and then its mixed content nodes
+    // into newObj - the part of DeepCopy<T> that upstream ran inline.
+    private void CopyQueuedChildren(SvgElement newObj)
+    {
+        foreach (var child in Children)
+            newObj.Children.Add(child.DeepCopy());
 
         foreach (var node in Nodes)
         {
@@ -883,12 +978,6 @@ public abstract partial class SvgElement : ISvgElement, ISvgTransformable, IClon
             }
             newObj.Nodes.Add(node.DeepCopy());
         }
-
-        foreach (var style in _styles)
-            foreach (var pair in style.Value)
-                newObj.AddStyle(style.Key, pair.Value, pair.Key);
-
-        return newObj;
     }
 
     /// <summary>
