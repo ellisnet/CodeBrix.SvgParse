@@ -108,15 +108,15 @@ internal class SvgPaintServerFactory : TypeConverter
             var colorServer = value as SvgColorServer;
             if (colorServer != null)
             {
-                // Use the SvgColorServer's ToString(), which consults the owning
-                // document's EnableEmitNamedColorsOnSerialization flag.
-                return colorServer.ToString();
+                // The context is the document being written, if any: its
+                // EnableEmitNamedColorsOnSerialization flag decides how the color is formatted.
+                return colorServer.ToString(context as SvgDocument);
             }
 
             var deferred = value as SvgDeferredPaintServer;
             if (deferred != null)
             {
-                return deferred.ToString();
+                return deferred.ToString(context as SvgDocument);
             }
 
             if (value != null)

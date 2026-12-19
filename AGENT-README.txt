@@ -45,8 +45,9 @@ acceptance.
 
 Requirements and limits:
   - .NET 10 or later. There is no netstandard or .NET Framework target.
-  - No native libraries; no OS-specific dependencies. Runs anywhere .NET 10
-    runs.
+  - No bundled native libraries. Runs anywhere .NET 10 runs. The one
+    OS-specific call: on Windows the system DPI is read through user32/gdi32;
+    other platforms use 96.
   - Pure managed parsing/serialization: nothing is drawn, rasterized or
     measured against a real font.
 
@@ -147,9 +148,10 @@ SvgDocumentCompatibilityLoader -- the browser-compatibility loader:
         static T Open<T>(XmlReader reader)                     where T : SvgDocument, new()
     }
 
-    This loader builds the same element tree but (a) captures an absolute
-    document base URI before reading, so relative stylesheet references
-    resolve the way a browser would resolve them, and (b) preserves the raw
+    This loader builds the same element tree but (a) for a path (or an
+    XmlReader with an absolute BaseURI) captures the document base URI before
+    reading, so relative stylesheet references resolve the way a browser would
+    resolve them - stream and string input have none - and (b) preserves the raw
     <style> text so a stricter, Chrome-aligned CSS pass can run after the
     tree is built. Prefer it whenever CSS correctness matters -- external
     stylesheets, @import, selector specificity. The repository's own test
@@ -162,8 +164,8 @@ SvgOptions -- loader configuration (also an IDictionary<string, string>):
     new SvgOptions(string css)                                   // extra CSS text
     new SvgOptions(Dictionary<string, string> entities, string css)
 
-    Dictionary<string, string> Entities { get; }
-    string Css { get; }
+    Dictionary<string, string> Entities { get; set; }
+    string Css { get; set; }
 
 Example:
 
@@ -202,6 +204,9 @@ Static, library-wide security controls (they affect every document):
     static bool DisableDtdProcessing { get; set; }                 // default false
     static int PointsPerInch { get; set; }      // lazily seeded from the system DPI
 
+    DisableDtdProcessing is not applied by SvgDocument.Open<T>(XmlReader):
+    there the XmlReader you pass in decides whether a DTD is parsed.
+
     NOTE the spelling: ResolveExternalXmlEntities, with the "i" --
     "ResolveExternalXmlEntites" does not exist and will not compile.
 
@@ -213,10 +218,12 @@ Static serialization default:
     static bool EmitNamedColorsOnSerialization { get; set; }   // default false
 
     When true, a color that matches a W3C/CSS3 name is written out by name
-    (fill="red") instead of hex (fill="#ff0000"). The static is SNAPSHOTTED
-    into each new SvgDocument's EnableEmitNamedColorsOnSerialization at
+    (fill:red) instead of hex (fill:#ff0000). The static is SNAPSHOTTED into
+    each new SvgDocument's EnableEmitNamedColorsOnSerialization at
     construction time; changing the static afterwards does not retro-fit
-    existing documents.
+    existing documents. The instance flag of the document being written
+    decides every color attribute in it; an element that belongs to no
+    document is written according to the static.
 
 
 SVG FRAGMENT (SvgFragment)
@@ -379,8 +386,8 @@ Paint and stroke:
 Rendering hints, visibility and color management:
 
     SvgShapeRendering ShapeRendering        // shape-rendering
-    SvgColorInterpolation ColorInterpolation           // color-interpolation
-    SvgColorInterpolation ColorInterpolationFilters    // color-interpolation-filters
+    SvgColorInterpolation ColorInterpolation           // color-interpolation (not virtual)
+    SvgColorInterpolation ColorInterpolationFilters    // color-interpolation-filters (not virtual)
     string Visibility                       // visibility (raw string)
     string Display                          // display   (raw string)
 
@@ -455,7 +462,8 @@ SvgEllipse -- [SvgElement("ellipse")] : SvgPathBasedElement
 SvgLine -- [SvgElement("line")] : SvgMarkerElement
     SvgUnit StartX, StartY                  // x1, y1
     SvgUnit EndX, EndY                      // x2, y2
-    Fill is overridden to default to SvgPaintServer.None.
+    Fill is overridden: it always returns null (not SvgPaintServer.None) and
+    setting it is ignored.
 
 SvgPolygon -- [SvgElement("polygon")] : SvgMarkerElement
     SvgPointCollection Points               // points
@@ -604,8 +612,11 @@ SvgColorServer : SvgPaintServer
     SvgColor ColorValue { get; set; }
     new SvgColorServer()                     // defaults to SvgColor.Black
     new SvgColorServer(SvgColor color)
-    ToString() returns the W3C name ("red") or hex ("#ff0000"), decided by
-    the owning document's EnableEmitNamedColorsOnSerialization flag.
+    ToString() returns the W3C name ("red") or hex ("#ff0000"). Called
+    directly it follows the server's owner document, or the static
+    SvgDocument.EmitNamedColorsOnSerialization when it has none (the case for
+    a parsed fill or stroke). When a document is written, that document's
+    EnableEmitNamedColorsOnSerialization flag decides.
 
     Color syntax the parser (SvgColorConverter) accepts, for fill, stroke,
     color, stop-color, flood-color and lighting-color alike:
@@ -1106,8 +1117,8 @@ Every value type below is library-native. The library does NOT depend on
 System.Drawing or on any other external geometry/color package.
 
 SvgUnit (struct) -- a number plus a unit:
-    float Value { get; set; }
-    SvgUnitType Type { get; set; }
+    float Value { get; }
+    SvgUnitType Type { get; }
     bool IsEmpty { get; }
     bool IsNone { get; }
     SvgUnit ToPercentage()
@@ -1446,15 +1457,15 @@ SvgElementAttribute : Attribute -- marks a class as an SVG element.
     public SvgElementAttribute(string elementName)
 
     Applying it in YOUR assembly does not make the parser produce your type:
-    the element-name-to-type table is generated at build time from this
-    package's own assembly and is internal. Elements the library does not
+    the element-name-to-type table is generated in advance from this
+    package's own sources and is internal. Elements the library does not
     know become SvgUnknownElement (SVG namespace) or NonSvgElement (foreign
     namespace), with their attributes preserved in CustomAttributes. Custom
     element types are useful as containers you build yourself, not as parse
     targets.
 
-ElementFactoryAttribute : Attribute -- a build-time marker consumed by the
-    package's own source generator. Nothing for a consumer to do with it.
+ElementFactoryAttribute : Attribute -- a marker read by the tool that
+    generates this package's element tables. Nothing for a consumer to do with it.
 
 SvgNamespaces (static)
     const string SvgNamespace    = "http://www.w3.org/2000/svg"
@@ -1490,8 +1501,8 @@ SvgElementCollection : IList<SvgElement>
                              bool autoFixChildrenID = true,
                              Action<SvgElement, string, string> logElementOldIDNewID = null)
     IEnumerable<T> FindSvgElementsOf<T>() where T : SvgElement
-    T FindSvgElementOf<T>() where T : SvgElement      // first match or null
-    T GetSvgElementOf<T>() where T : SvgElement       // recursive search
+    T FindSvgElementOf<T>() where T : SvgElement      // first match in the subtree, or null
+    T GetSvgElementOf<T>() where T : SvgElement       // first direct child, or null
 
 SvgElementIdManager -- the id index behind GetElementById.
     SvgElementIdManager(SvgDocument document)
@@ -1569,7 +1580,7 @@ Named converters worth knowing:
     converter picks the casing its SVG keywords use (lower-case for
     fill-rule, kebab-case for dominant-baseline, camel-case by default).
 
-    Every presentation enum has a sealed EnumBaseConverter<T> subclass
+    Every presentation enum except SvgVisibility has a sealed EnumBaseConverter<T> subclass
     named after it -- SvgFillRuleConverter, SvgStrokeLineCapConverter,
     SvgStrokeLineJoinConverter, SvgFontWeightConverter, SvgFontStyleConverter,
     SvgFontVariantConverter, SvgFontStretchConverter, SvgTextAnchorConverter,
@@ -1841,11 +1852,11 @@ Example 9: Named-color serialization
     // Default: colors are written as hex
     var doc = SvgDocument.FromSvg<SvgDocument>(
         "<svg xmlns='http://www.w3.org/2000/svg'><rect fill='red'/></svg>");
-    Console.WriteLine(doc.GetXML());   // ... fill="#ff0000" ...
+    Console.WriteLine(doc.GetXML());   // ... style="fill:#ff0000;" ...
 
     // Opt in per document
     doc.EnableEmitNamedColorsOnSerialization = true;
-    Console.WriteLine(doc.GetXML());   // ... fill="red" ...
+    Console.WriteLine(doc.GetXML());   // ... style="fill:red;" ...
 
     // Library-wide default for documents created from now on
     SvgDocument.EmitNamedColorsOnSerialization = true;
@@ -2015,8 +2026,8 @@ COMMON PITFALLS TO AVOID
    [SvgAttribute("x", SvgNamespaces.SvgNamespace)].
 
 5. DO NOT expect your own [SvgElement("...")] classes to be produced by the
-   parser. The element-name table is generated at build time inside this
-   package. Unknown SVG-namespace elements become SvgUnknownElement; foreign
+   parser. The element-name table is built into this package from its own
+   sources. Unknown SVG-namespace elements become SvgUnknownElement; foreign
    ones become NonSvgElement.
 
 6. DO NOT assume container elements are not visual elements. SvgGroup IS an
@@ -2092,9 +2103,11 @@ COMMON PITFALLS TO AVOID
 22. DO NOT set SvgDocument.BaseUri to a relative Uri. The setter throws
     ArgumentException; it must be absolute.
 
-23. DO NOT enable ResolveExternalImages = Remote (or ResolveExternalElements
-    = Remote) for untrusted documents. That permits the parser to reach out
-    over the network.
+23. DO NOT leave ResolveExternalImages or ResolveExternalElements at their
+    default (Local|Remote) for untrusted documents. ResolveExternalElements
+    lets an id lookup by URI fetch an external document. This package never
+    loads images itself; set ResolveExternalImages = None so that a consumer
+    which honors it does not either.
 
 24. DO NOT expect the animation elements to animate. They are parsed and
     re-serialized; the timeline is yours to run, via
@@ -2164,8 +2177,8 @@ Feature-to-test-file map:
   Deep copy and cloning of elements and subtrees
     https://github.com/ellisnet/CodeBrix.SvgParse/blob/main/tests/CodeBrix.SvgParse.Tests/SvgDeepCopyTests.cs
 
-  The element-name-to-type registration table (uses internal API, but it is
-  the authoritative list of element names the parser recognizes)
+  The element-name-to-type registration table (uses internal API;
+  spot-checks a subset of the element names the parser recognizes)
     https://github.com/ellisnet/CodeBrix.SvgParse/blob/main/tests/CodeBrix.SvgParse.Tests/SvgElementFactoryTests.cs
 
   Element id handling, uniqueness and the id manager

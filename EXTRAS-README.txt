@@ -4,9 +4,9 @@ Samples, tools and other content in this repository that is not part of a
 NuGet package
 ================================================================================
 
-There are no sample applications, demo apps or tools in this repository.
-Everything here either ships in the CodeBrix.SvgParse.MsplLicenseForever
-package or exists to build and test it.
+There are no sample applications or demo apps in this repository. Everything
+here either ships in the CodeBrix.SvgParse.MsplLicenseForever package or exists
+to build, test or maintain it.
 
 The non-package content is:
 
@@ -26,14 +26,14 @@ variables, no external fixture files, no network access -- all input is
 inline SVG text.
 
 
-BUILD-TIME SOURCE GENERATOR
-===========================
-    src/CodeBrix.SvgParse.Generators/
+CODE GENERATION TOOL
+====================
+    tools/svg_element_generation/
 
-An incremental Roslyn source generator consumed as an analyzer by the
-library project. It is marked <IsPackable>false</IsPackable> and never
-appears in the NuGet package, so it is not something a consumer references
-or configures. See MAINTAINER-README.txt for what it emits and why.
+A console program, with its own CodeBrix.SvgParse.CodeGenerator.slnx, that
+writes src/CodeBrix.SvgParse/Generated. It is not part of the main solution and
+never appears in the NuGet package. See THE GENERATED CODE in
+MAINTAINER-README.txt for when and how to run it.
 
 
 OPTIONAL / EMBEDDED DATA

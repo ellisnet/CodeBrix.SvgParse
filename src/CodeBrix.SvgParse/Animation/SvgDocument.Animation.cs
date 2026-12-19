@@ -21,6 +21,8 @@ public partial class SvgDocument
         }
 
         newObj.Ppi = Ppi;
+        // CodeBrix change: a copy keeps its own setting rather than the current library-wide default.
+        newObj.EnableEmitNamedColorsOnSerialization = EnableEmitNamedColorsOnSerialization;
         newObj.BaseUri = BaseUri;
         newObj.ExternalCSSHref = ExternalCSSHref;
 

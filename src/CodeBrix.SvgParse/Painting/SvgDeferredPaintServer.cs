@@ -198,11 +198,23 @@ public partial class SvgDeferredPaintServer : SvgPaintServer
     /// <inheritdoc />
     public override string ToString()
     {
+        return ToString(null);
+    }
+
+    // CodeBrix addition: the fallback color is formatted with the setting of the document being written.
+    internal string ToString(SvgDocument document)
+    {
         if (string.IsNullOrEmpty(DeferredId))
             return string.Empty;
         if (FallbackServer == null)
             return DeferredId;
-        return new StringBuilder(DeferredId).Append(" ").Append(FallbackServer.ToString()).ToString();
+        var fallback = FallbackServer switch
+        {
+            SvgColorServer color => color.ToString(document),
+            SvgDeferredPaintServer deferred => deferred.ToString(document),
+            _ => FallbackServer.ToString()
+        };
+        return new StringBuilder(DeferredId).Append(" ").Append(fallback).ToString();
     }
 
     /// <summary>Gets or sets the TryGet.</summary>

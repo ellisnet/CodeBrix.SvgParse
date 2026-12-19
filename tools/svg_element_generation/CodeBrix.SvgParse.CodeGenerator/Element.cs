@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
 
-namespace CodeBrix.SvgParse.Generators; //Was previously: namespace Svg.Generators;
+namespace CodeBrix.SvgParse.CodeGenerator; //Was previously: namespace Svg.Generators;
 
 /// <summary>
 /// The SvgElement object.

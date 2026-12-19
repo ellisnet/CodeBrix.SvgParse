@@ -85,8 +85,4 @@
     <PackageReference Include="CodeBrix.StyleSheetParse.MitLicenseForever" Version="1.0.340.435" />
   </ItemGroup>
 
-  <ItemGroup>
-    <ProjectReference Include="..\CodeBrix.SvgParse.Generators\CodeBrix.SvgParse.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-  </ItemGroup>
-
 </Project>

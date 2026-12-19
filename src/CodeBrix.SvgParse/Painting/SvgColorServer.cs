@@ -31,6 +31,13 @@ public partial class SvgColorServer : SvgPaintServer
     /// <inheritdoc />
     public override string ToString()
     {
+        return ToString(null);
+    }
+
+    // CodeBrix addition: a paint server parsed from an attribute has no owner document, so the writer passes in
+    // the document of the element that is being written.
+    internal string ToString(SvgDocument document)
+    {
         if (this == None)
             return "none";
         else if (this == NotSet)
@@ -38,9 +45,9 @@ public partial class SvgColorServer : SvgPaintServer
         else if (this == Inherit)
             return "inherit";
 
-        // Use the document-level setting when we have an owner; otherwise fall back to
+        // Use the document-level setting when there is a document; otherwise fall back to
         // the library-wide default.
-        var useNamed = OwnerDocument?.EnableEmitNamedColorsOnSerialization
+        var useNamed = (document ?? OwnerDocument)?.EnableEmitNamedColorsOnSerialization
                        ?? SvgDocument.EmitNamedColorsOnSerialization;
         return SvgColorConverter.ToHtml(this._color, useNamed);
     }

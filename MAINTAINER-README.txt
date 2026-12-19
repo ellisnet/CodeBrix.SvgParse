@@ -8,6 +8,18 @@ If you are CONSUMING the NuGet package, stop here and read AGENT-README.txt
 instead. This file covers building, testing, packaging and the vendored
 provenance of the repository itself.
 
+!!! RE-RUN THE GENERATION TOOL AFTER CHANGING AN [SvgElement] OR [SvgAttribute]
+================================================================================
+After ADDING or CHANGING an [SvgElement] or [SvgAttribute], you MUST re-run the
+generation tool, from the repository root:
+
+    dotnet run --project tools/svg_element_generation/CodeBrix.SvgParse.CodeGenerator
+
+Nothing runs it during a build. Removing one, or changing the type or the
+[TypeConverter] of an annotated property, needs the same. See THE GENERATED
+CODE below.
+================================================================================
+
 
 PURPOSE AND SCOPE
 =================
@@ -19,18 +31,10 @@ This repository produces exactly one NuGet package:
     License   : MS-PL (PackageLicenseExpression), PackageRequireLicenseAcceptance
     Consumer documentation: AGENT-README.txt (repo root)
 
-A second project, src/CodeBrix.SvgParse.Generators, is a build-time
-incremental source generator. It is NOT packable
-(<IsPackable>false</IsPackable>) and is referenced by the library as an
-analyzer:
-
-    <ProjectReference Include="..\CodeBrix.SvgParse.Generators\..."
-                      OutputItemType="Analyzer"
-                      ReferenceOutputAssembly="false" />
-
-It targets netstandard2.0 (the Roslyn analyzer host requirement) -- this is
-the only place in the repository where a target other than net10.0 is
-allowed.
+The element registrations and property tables the library needs are C# files
+committed under src/CodeBrix.SvgParse/Generated, written by a maintainer tool
+under tools/ (see THE GENERATED CODE). The tool is never packed and is not part
+of CodeBrix.SvgParse.slnx.
 
 
 REPOSITORY LAYOUT
@@ -56,7 +60,9 @@ REPOSITORY LAYOUT
                                       third-party DTD byte for byte (-text),
                                       and declares binary types.
     src/CodeBrix.SvgParse/            The library.
-    src/CodeBrix.SvgParse.Generators/ Build-time source generator.
+    src/CodeBrix.SvgParse/Generated/  GENERATED code - never hand-edit.
+    tools/svg_element_generation/     The tool that writes Generated/, with its
+                                      own CodeBrix.SvgParse.CodeGenerator.slnx.
     tests/CodeBrix.SvgParse.Tests/    xUnit v3 test project.
 
 Inside src/CodeBrix.SvgParse the sources are grouped into feature folders --
@@ -89,18 +95,62 @@ BUILDING
     dotnet restore CodeBrix.SvgParse.slnx
     dotnet build   CodeBrix.SvgParse.slnx
 
-Requirements: the .NET 10 SDK. global.json at the repository root does NOT pin
-an SDK version, so the newest installed .NET 10 SDK is still used; it exists
-solely to select the test runner -- see TESTING.
+Requirements: the .NET 10 SDK, version 10.0.404 or later. global.json at the
+repository root asks for that version with "rollForward": "latestFeature" and
+no prerelease SDKs, so the newest installed .NET 10 SDK at or above it is used,
+and a newer major version (.NET 11) is not. It also selects the test runner -
+see TESTING.
 
 The library targets net10.0 only, with <GenerateDocumentationFile>true, so
 every public member needs an XML doc comment: CS1591 must be fixed at the
 source, never suppressed.
 
-Because the generator project is wired in as an analyzer, a change to
-src/CodeBrix.SvgParse.Generators only takes effect after the analyzer
-assembly is rebuilt; if generated element registrations look stale, do a
-clean build of the generator project first.
+No source generator or analyzer takes part in the build: nothing is generated
+while the library compiles.
+
+
+THE GENERATED CODE - WHEN YOU MUST RE-RUN THE TOOL
+==================================================
+src/CodeBrix.SvgParse/Generated holds, as ordinary committed source:
+
+  - a property descriptor table for SvgElement and for each class derived from
+    it, built from the [SvgAttribute] properties and events;
+  - the SvgElements.ElementNames table and the SvgElementFactory registrations,
+    built from the [SvgElement] classes.
+
+All of it is internal, and a consumer assembly cannot register new element
+types with the parser.
+
+RE-RUN THE TOOL after adding, changing or removing any of these:
+
+  - an [SvgElement] class, or any other class derived from SvgElement;
+  - an [SvgAttribute] property or event, including its type;
+  - a [TypeConverter] on such a property or on its type.
+
+From anywhere inside the repository (root shown):
+
+    dotnet run --project tools/svg_element_generation/CodeBrix.SvgParse.CodeGenerator
+
+Then review the git diff of Generated/, build and run the tests. The tool
+replaces the folder's *.g.cs files, deletes the ones no longer wanted, and
+writes nothing if the library would not compile with its output. NEVER
+hand-edit Generated/ - the next run undoes it. A new element class derived
+directly from SvgElement does not compile until the tool has run; the tool
+reads only the hand-written sources, so it runs all the same.
+
+THE SAFETY NET: tests/CodeBrix.SvgParse.Tests/SvgGeneratedCodeCoverageTests.cs
+compares the annotations in the compiled library with the generated tables and
+fails, listing the differences, when they disagree. Fix that by re-running the
+tool.
+
+The tool parses the sources itself and takes the order of the files (by
+relative path, ignoring case) as the order of a partial class's properties,
+which is the order attributes are written when a document is serialized.
+
+The tool references the LATEST Microsoft.CodeAnalysis.CSharp: it is an ordinary
+.NET program, not an analyzer loaded by the compiler, so the version is never
+tied to the SDK. It takes the CodeBrix.StyleSheetParse version from the library
+csproj.
 
 
 TESTING
@@ -113,8 +163,8 @@ the repository root:
     { "test": { "runner": "Microsoft.Testing.Platform" } }
 
 Because that setting lives in global.json rather than in the csproj, it applies
-to every `dotnet test` run anywhere in the repository, including CI. The file
-has no `sdk` section and pins no SDK version. Keep it committed -- without it
+to every `dotnet test` run anywhere in the repository, including CI. Keep it
+committed -- without it
 `dotnet test` silently falls back to the older VSTest bridge. There is no
 coverage collector: the test project references no coverlet package.
 
@@ -136,11 +186,12 @@ src/CodeBrix.SvgParse/InternalsVisibleTo.cs, which grants:
 
     CodeBrix.SvgParse.Tests
     CodeBrix.SkiaSvg
+    CodeBrix.GraphicsCore.Svg
 
 Keep that list short. CodeBrix.SkiaSvg is on it because the rendering
 backend needs the element name and attribute collection that consumers do
-not get; anything added there becomes a de-facto API contract with that
-package.
+not get; anything internal that a listed package uses becomes a de-facto API
+contract with that package.
 
 Test files are named <Area>Tests.cs and live flat in the test project.
 
@@ -236,6 +287,11 @@ Vendored-source conventions:
     no reflection into the parent field). ClearAnimationValue keeps its
     upstream remove-only behaviour on purpose: CodeBrix.SkiaSvg's animation
     controller relies on it (it re-sets the base text and then clears).
+  - Named colors: the writer passes the document being written to
+    SvgPaintServerFactory, so doc.EnableEmitNamedColorsOnSerialization
+    decides how colors are written (upstream consulted the paint server's own
+    owner document, which a parsed server does not have), and DeepCopy of a
+    document keeps the flag.
   - Small fixes: SvgGlyph/SvgFont default getters no longer throw when the
     glyph is outside a <font> or the font has no <font-face>;
     TryGetAttribute no longer throws for an attribute stored as null.
@@ -249,8 +305,7 @@ CODING CONVENTIONS
     paint servers override Equals), or a depth counter against a SvgLimits
     constant, so a hostile document gets a normal outcome instead of a stack
     overflow.
-  - net10.0 only. netstandard2.0 is allowed solely for the Roslyn analyzer
-    host project.
+  - net10.0 only.
   - File-scoped namespaces; the top of a file is header, usings, then the
     file-scoped namespace.
   - Nullable reference-type annotations are OFF for this repository; do not
@@ -268,14 +323,6 @@ CODING CONVENTIONS
 
 NOTES
 =====
-  - The source generator (AvailableElementsGenerator) scans the LIBRARY's own
-    compilation for classes carrying [SvgElement] and emits
-    `internal static class SvgElements` with an ElementNames dictionary plus
-    the registrations used by the internal SvgElementFactory. None of that is
-    consumer-callable, and a consumer assembly cannot register new element
-    types with the parser. The generator's supporting types are Element.cs,
-    Property.cs, MemberType.cs, PropertyEqualityComparer.cs and
-    SyntaxReceiver.cs.
   - SvgDocumentCompatibilityLoader / SvgCssCompatibilityProcessor in the
     Compatibility folder exist to align CSS handling with browser behavior
     (stable base URI for relative stylesheet references, raw stylesheet text

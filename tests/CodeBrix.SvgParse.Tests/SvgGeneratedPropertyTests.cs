@@ -6,7 +6,7 @@ using Xunit;
 namespace CodeBrix.SvgParse.Tests;
 
 /// <summary>
-/// Tests that verify the source generator correctly wired up property descriptors
+/// Tests that verify the code generation tool correctly wired up property descriptors
 /// for SvgElement-derived classes. The generated code includes Properties dictionaries,
 /// GetValue/SetValue overrides, and ClassNames lists.
 /// </summary>
@@ -15,13 +15,13 @@ public class SvgGeneratedPropertyTests
     [Fact]
     public void SvgElement_Properties_DictionaryIsGenerated()
     {
-        // The source generator creates a Properties dictionary on each SvgElement subclass.
+        // The generated code has a Properties dictionary on each SvgElement subclass.
         var rect = new SvgRectangle();
         var properties = rect.Properties;
 
         Assert.NotNull(properties);
         Assert.True(properties.Count > 0,
-            "Source generator should have populated the Properties dictionary.");
+            "The generated code should have populated the Properties dictionary.");
     }
 
     [Fact]
@@ -50,7 +50,7 @@ public class SvgGeneratedPropertyTests
     }
 
     [Fact]
-    public void SvgElement_AttributeName_IsSetByGenerator()
+    public void SvgElement_AttributeName_IsSetByGeneratedCode()
     {
         var rect = new SvgRectangle();
         Assert.Equal("rect", rect.AttributeName);
@@ -66,7 +66,7 @@ public class SvgGeneratedPropertyTests
     }
 
     [Fact]
-    public void SvgElement_ClassNames_IsSetByGenerator()
+    public void SvgElement_ClassNames_IsSetByGeneratedCode()
     {
         var rect = new SvgRectangle();
         Assert.NotNull(rect.ClassNames);

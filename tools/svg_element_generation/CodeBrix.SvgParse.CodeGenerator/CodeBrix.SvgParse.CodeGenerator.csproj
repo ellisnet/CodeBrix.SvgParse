@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Maintainer tool: writes src/CodeBrix.SvgParse/Generated from the library's own sources.
+    Never packed, never part of CodeBrix.SvgParse.slnx; built from its own solution,
+    ../CodeBrix.SvgParse.CodeGenerator.slnx. See MAINTAINER-README.txt at the repository root.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>CodeBrix.SvgParse.CodeGenerator</RootNamespace>
+    <AssemblyName>CodeBrix.SvgParse.CodeGenerator</AssemblyName>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <!-- The library sources are parsed against the same package version the library uses;
+         it is read from the library csproj so that there is only one place to bump it. -->
+    <_LibraryProject>$(MSBuildThisFileDirectory)../../../src/CodeBrix.SvgParse/CodeBrix.SvgParse.csproj</_LibraryProject>
+    <_StyleSheetParseVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(_LibraryProject)')), 'CodeBrix\.StyleSheetParse\.MitLicenseForever&quot; Version=&quot;([^&quot;]+)').Groups[1].Value)</_StyleSheetParseVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CodeBrix.StyleSheetParse.MitLicenseForever" Version="$(_StyleSheetParseVersion)" />
+    <!-- An ordinary library dependency of an ordinary app - not an analyzer loaded by the
+         compiler - so it can always be the LATEST stable version. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
+  </ItemGroup>
+
+</Project>

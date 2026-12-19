@@ -661,7 +661,10 @@ public abstract partial class SvgElement : ISvgElement, ISvgTransformable, IClon
                         }
 
                         // dotnetcore throws exception if input is null
-                        var value = propertyValue == null ? null : (string)property.Converter.ConvertTo(propertyValue, typeof(string));
+                        // CodeBrix change: paint servers are formatted according to the document being written.
+                        //was previously: var value = propertyValue == null ? null : (string)property.Converter.ConvertTo(propertyValue, typeof(string));
+                        var context = property.Converter is SvgPaintServerFactory ? OwnerDocument : null;
+                        var value = propertyValue == null ? null : (string)property.Converter.ConvertTo(context, System.Globalization.CultureInfo.CurrentCulture, propertyValue, typeof(string));
 
                         if (propertyValue != null)
                         {

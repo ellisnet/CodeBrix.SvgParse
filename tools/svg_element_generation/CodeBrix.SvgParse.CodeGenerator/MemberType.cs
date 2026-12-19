@@ -1,4 +1,4 @@
-namespace CodeBrix.SvgParse.Generators; //Was previously: namespace Svg.Generators;
+namespace CodeBrix.SvgParse.CodeGenerator; //Was previously: namespace Svg.Generators;
 
 /// <summary>
 /// Symbol member type.
