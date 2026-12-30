@@ -157,6 +157,26 @@ SvgDocumentCompatibilityLoader -- the browser-compatibility loader:
     stylesheets, @import, selector specificity. The repository's own test
     suite uses it for essentially all styling assertions.
 
+UPDATING: Nodes and Content of text elements loaded with SvgDocument.Open or
+SvgDocument.FromSvg. Older versions of this package dropped white space that
+stands alone between two tags of a text element; it is kept now, as
+SvgDocumentCompatibilityLoader always did for text, tspan, tref and textPath.
+Code that reads these two properties sees this difference:
+  - Nodes has SvgContentNode entries for that white space, between and beside
+    the child elements, line breaks and indentation of the source included.
+    <text><tspan>A</tspan> <tspan>B</tspan></text> had no nodes and has three:
+    the tspan, " " and the tspan. Do not take an empty Nodes as the sign that an
+    element holds only elements, and do not count on fixed positions in it.
+  - Content is no longer null for a text element that holds only elements with
+    white space around them: it is "A B" in that example. It is still null where
+    there is no white space either (<text><tspan>A</tspan><tspan>B</tspan></text>).
+    <tspan> </tspan> has the content " " and is written back; it was null, and the
+    element was left out when the document was saved.
+  - With both loaders, the same goes for a and altGlyph inside a text element.
+Children, attributes and every element outside text are as they were. To skip
+the white space, test string.IsNullOrWhiteSpace(node.Content) on the
+SvgContentNode entries. What counts as text is under TEXT ELEMENTS.
+
 Encodings. A path or stream is decoded with the encoding its byte order mark or
 XML declaration names, and as UTF-8 without either. Code pages are included
 (windows-1251, windows-1252, iso-8859-2, koi8-r, shift_jis, gb2312, big5 and
@@ -876,6 +896,22 @@ SvgTextBase (abstract) : SvgVisualElement -- the shared text surface:
     The x/y/dx/dy attributes are per-glyph lists in SVG, which is why they
     are SvgUnitCollection here. For the common single-value case use
     text.X[0] / text.X.Add(new SvgUnit(10f)).
+
+    White space in text. Nodes holds the text of an element and its child
+    elements in the order of the document. White space that stands alone
+    between two tags is text there and has a node of its own, as in
+    <tspan>A</tspan> <tspan>B</tspan> or C<a> </a>C, line breaks of the source
+    included. That goes for text, tspan, tref and textPath, and for a and
+    altGlyph inside a text element. In every other element (an a around
+    shapes, g, switch, title) it only lays out the source and is left out,
+    unless xml:space="preserve" is set there or on an ancestor: then it is
+    kept everywhere. Both loaders do the same; for an XmlReader or XmlDocument
+    you pass in, only the white space it reports can be kept (set
+    PreserveWhitespace on the XmlDocument).
+    Nothing is collapsed: that is for the renderer, which needs the whole text
+    element for it. Read Nodes when it has entries and Children when it has
+    none (Nodes stays empty where an element has no text of its own). Nodes
+    also holds the child elements that are not text, such as SvgTitle.
 
 SvgText -- [SvgElement("text")] : SvgTextBase
     new SvgText()
@@ -1709,6 +1745,11 @@ Writing to a string:
     GetXML() on an element serializes just that subtree -- handy for
     round-trip assertions and for extracting one icon out of a sprite sheet.
 
+Files, streams and strings are written indented, except inside text elements,
+where a line break would be a space: their content is written as it is. That
+also goes for an XmlWriter of your own that indents. A tspan, text or textPath
+without any content is not written.
+
 Writing a single element into an XmlWriter:
 
     void SvgElement.Write(XmlWriter writer)           // virtual
@@ -2304,6 +2345,10 @@ COMMON PITFALLS TO AVOID
 
 28. DO NOT expect a document nested deeper than
     SvgLimits.MaxElementNestingDepth to load; it throws SvgException.
+
+29. DO NOT expect Nodes of a text element to hold only elements and visible
+    text. White space between the tags is text and has nodes of its own, and
+    it is part of Content. See UPDATING under LOADING SVG DOCUMENTS.
 
 
 ================================================================================

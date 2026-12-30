@@ -366,7 +366,7 @@ public partial class SvgDocument : SvgFragment, ITypeDescriptorContext
         //was previously: var reader = new SvgTextReader(stream, svgOptions.Entities) { ... };
         var reader = SvgTextReader.Create(stream, svgOptions.Entities);
         reader.XmlResolver = new SvgDtdResolver();
-        reader.WhitespaceHandling = WhitespaceHandling.Significant;
+        reader.WhitespaceHandling = WhitespaceHandling.All; //was previously: WhitespaceHandling.Significant
         reader.DtdProcessing = DisableDtdProcessing ? DtdProcessing.Ignore : DtdProcessing.Parse;
         return Create<T>(reader, svgOptions.Css);
     }
@@ -387,7 +387,7 @@ public partial class SvgDocument : SvgFragment, ITypeDescriptorContext
             var reader = new SvgTextReader(strReader, null)
             {
                 XmlResolver = new SvgDtdResolver(),
-                WhitespaceHandling = WhitespaceHandling.Significant,
+                WhitespaceHandling = WhitespaceHandling.All, //was previously: WhitespaceHandling.Significant
                 DtdProcessing = DisableDtdProcessing ? DtdProcessing.Ignore : DtdProcessing.Parse,
             };
             return Create<T>(reader);
@@ -550,6 +550,14 @@ public partial class SvgDocument : SvgFragment, ITypeDescriptorContext
                     case XmlNodeType.SignificantWhitespace:
                         element = elementStack.Peek();
                         element.Nodes.Add(new SvgContentNode() { Content = reader.Value });
+                        break;
+                    case XmlNodeType.Whitespace:
+                        // CodeBrix change: upstream dropped all white space that stands alone, so the space of
+                        // <tspan>A</tspan> <tspan>B</tspan> was lost, also when the document was written again.
+                        if (elementStack.Count > 0 && SvgTextBase.HoldsText(elementStack.Peek()))
+                        {
+                            elementStack.Peek().Nodes.Add(new SvgContentNode() { Content = reader.Value });
+                        }
                         break;
                     case XmlNodeType.EntityReference:
                         reader.ResolveEntity();

@@ -367,6 +367,15 @@ Vendored-source conventions:
     the XML declaration and decodes a code page itself; an imported style sheet is
     read with its @charset (EncodingFinder). The library must not call
     Encoding.RegisterProvider: that would change the whole process.
+  - White space that stands alone between two tags (SvgTextBase.HoldsText, used by
+    both loaders): it is a node in the text elements, and in a and altGlyph below
+    a text element, which are not SvgTextBase. Upstream dropped it everywhere in
+    SvgDocument.Open and FromSvg, and in a and altGlyph in the compatibility
+    loader. Everywhere else it stays out of Nodes: a Nodes list that is not empty
+    changes how consumers walk an element.
+  - Writing (SvgElement.WriteChildren): an indenting writer is told to leave the
+    content of a text element alone, since its line breaks would be read back as
+    spaces. A tref without content is written; upstream left it out.
   - Small fixes: SvgGlyph/SvgFont default getters no longer throw when the
     glyph is outside a <font> or the font has no <font-face>;
     TryGetAttribute no longer throws for an attribute stored as null.

@@ -226,7 +226,7 @@ public static class SvgDocumentCompatibilityLoader
                         break;
 
                     case XmlNodeType.Whitespace:
-                        if (elementStack.Count > 0 && ShouldPreserveTextWhitespace(elementStack.Peek()))
+                        if (elementStack.Count > 0 && SvgTextBase.HoldsText(elementStack.Peek()))
                         {
                             elementStack.Peek().Nodes.Add(new SvgContentNode { Content = reader.Value });
                         }
@@ -250,11 +250,6 @@ public static class SvgDocumentCompatibilityLoader
         }
 
         return svgDocument!;
-    }
-
-    private static bool ShouldPreserveTextWhitespace(SvgElement element)
-    {
-        return element is SvgTextBase;
     }
 
     private static Uri TryGetAbsoluteBaseUri(string baseUri)

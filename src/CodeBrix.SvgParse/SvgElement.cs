@@ -907,6 +907,16 @@ public abstract partial class SvgElement : ISvgElement, ISvgTransformable, IClon
     /// <summary>Gets or sets the WriteChildren(XmlWriter).</summary>
     protected virtual void WriteChildren(XmlWriter writer)
     {
+        // CodeBrix change: a writer that indents puts line breaks between child elements until it has seen text, and
+        // in a text element they are white space of the text. Empty text tells the writer to leave the content alone.
+        if (this is SvgTextBase && this.HasChildren())
+        {
+            if (writer.Settings?.Indent == true)
+                writer.WriteString(string.Empty);
+            else if (writer is XmlTextWriter { Formatting: Formatting.Indented })
+                writer.WriteRaw(string.Empty); // the older writer takes no notice of an empty string
+        }
+
         if (this.Nodes.Any())
         {
             SvgContentNode content;

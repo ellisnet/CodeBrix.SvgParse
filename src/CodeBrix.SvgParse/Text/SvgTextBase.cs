@@ -355,9 +355,53 @@ public abstract partial class SvgTextBase : SvgVisualElement
         return newObj;
     }
 
+    /// <summary>
+    /// CodeBrix addition: whether white space that stands alone directly inside the element is text, and so has to be kept
+    /// when a document is loaded.
+    /// </summary>
+    /// <remarks>
+    /// It is in the text elements, and in the two other elements SVG 1.1 lets text stand in: <c>a</c>, which is a container
+    /// for shapes outside a text element, and <c>altGlyph</c>, which this model has no class for. In every other element
+    /// white space between the children only lays out the source.
+    /// </remarks>
+    internal static bool HoldsText(SvgElement element)
+    {
+        if (element is SvgTextBase)
+        {
+            return true;
+        }
+
+        if (!IsAnchorOrAltGlyph(element))
+        {
+            return false;
+        }
+
+        // Bounded by the nesting limit of the loaders.
+        for (var ancestor = element.Parent; ancestor != null; ancestor = ancestor.Parent)
+        {
+            if (ancestor is SvgText)
+            {
+                return true;
+            }
+
+            if (!(ancestor is SvgTextBase or SvgSwitch || IsAnchorOrAltGlyph(ancestor)))
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsAnchorOrAltGlyph(SvgElement element)
+    {
+        return element is SvgAnchor || (element is SvgUnknownElement && element.ElementName == "altGlyph");
+    }
+
     /// <summary>Empty text elements are not legal - only write this element if it has children.</summary>
     public override bool ShouldWriteElement()
     {
-        return (this.HasChildren() || this.Nodes.Count > 0);
+        // CodeBrix change: a tref has its text elsewhere and is empty as a rule; upstream left it out.
+        return (this.HasChildren() || this.Nodes.Count > 0 || this is SvgTextRef);
     }
 }
