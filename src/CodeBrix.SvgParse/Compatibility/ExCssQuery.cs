@@ -1,6 +1,7 @@
 using CodeBrix.StyleSheetParse;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 
 namespace CodeBrix.SvgParse.Css; //Was previously: namespace Svg.Css;
@@ -29,8 +30,81 @@ internal static class ExCssQuery
 
     public static IEnumerable<SvgElement> QuerySelectorAll(this SvgElement elem, ISelector selector, SvgElementFactory elementFactory)
     {
+        return QuerySelectorAll(elem, selector, new ExSvgElementOps(elementFactory));
+    }
+
+    /// <summary>
+    /// CodeBrix addition: an element a rule applies to.
+    /// </summary>
+    internal readonly struct RuleMatch
+    {
+        private readonly int _specificity;
+
+        public RuleMatch(SvgElement element, int specificity, bool keepsItsSize)
+        {
+            Element = element;
+            _specificity = specificity;
+            KeepsItsSize = keepsItsSize;
+        }
+
+        public SvgElement Element { get; }
+
+        /// <summary>
+        /// Whether the width and height of the rule do not apply: the element is the document element, and the rule reaches
+        /// it only by its name (<c>svg</c>) or as <c>:root</c>. SVG 1.1 has the two as attributes, not as style properties,
+        /// and documents that carry a rule like <c>svg { width: 100% }</c> for the web page around them keep the size
+        /// they declare. A rule that reaches the document by class, id or <c>*</c> sets its size, as it always has.
+        /// </summary>
+        public bool KeepsItsSize { get; }
+
+        public int GetSpecificity(bool isImportant)
+        {
+            return isImportant ? _specificity + SvgElement.StyleSpecificity_Important : _specificity;
+        }
+    }
+
+    /// <summary>
+    /// CodeBrix addition: the elements the rule of a selector applies to. The members of a list (<c>a, .b</c>) are selectors of
+    /// their own, as CSS defines it: each has its specificity (upstream added them up, so a long list beat a class
+    /// or an id), and one that is not supported does not take the others with it. An element that several members match
+    /// has the highest of their specificities.
+    /// </summary>
+    public static IReadOnlyCollection<RuleMatch> MatchRule(this SvgElement elem, ISelector selector, SvgElementFactory elementFactory)
+    {
+        var matches = new Dictionary<SvgElement, RuleMatch>(ReferenceEqualityComparer.Instance);
+        foreach (var member in selector is ListSelector list ? list : Enumerable.Repeat(selector, 1))
+        {
+            try
+            {
+                var specificity = member.GetSpecificity();
+                foreach (var element in elem.QuerySelectorAll(member, elementFactory).ToList())
+                {
+                    var keepsItsSize = element is SvgDocument && ReachesDocumentByNameOnly(elem, member, elementFactory);
+                    if (matches.TryGetValue(element, out var other))
+                    {
+                        keepsItsSize &= other.KeepsItsSize;
+                    }
+
+                    matches[element] = new RuleMatch(element, Math.Max(specificity, other.GetSpecificity(false)), keepsItsSize);
+                }
+            }
+            catch (Exception exception)
+            {
+                Trace.TraceWarning(exception.Message);
+            }
+        }
+
+        return matches.Values;
+    }
+
+    private static bool ReachesDocumentByNameOnly(SvgElement elem, ISelector selector, SvgElementFactory elementFactory)
+    {
+        return !QuerySelectorAll(elem, selector, new ExSvgElementOps(elementFactory, matchDocumentByName: false)).Any(static n => n is SvgDocument);
+    }
+
+    private static IEnumerable<SvgElement> QuerySelectorAll(SvgElement elem, ISelector selector, ExSvgElementOps ops)
+    {
         var input = Enumerable.Repeat(elem, 1);
-        var ops = new ExSvgElementOps(elementFactory);
 
         var func = GetFunc(selector, ops, ops.Universal());
         var descendants = ops.Descendant();
@@ -56,15 +130,9 @@ internal static class ExCssQuery
         FirstChildSelector selector,
         ExSvgElementOps ops)
     {
-        var step = selector.Step;
-        var offset = selector.Offset;
-
-        if (offset == 0)
-        {
-            return ops.FirstChild();
-        }
-
-        return ops.NthChild(step, offset);
+        RefuseOfClause(selector);
+        //was previously: an offset of 0, as in :nth-child(even), was taken for :first-child
+        return ops.NthChild(selector.Step, selector.Offset);
     }
 
     private static Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> GetFunc(
@@ -91,15 +159,9 @@ internal static class ExCssQuery
         LastChildSelector selector,
         ExSvgElementOps ops)
     {
-        var step = selector.Step;
-        var offset = selector.Offset;
-
-        if (offset == 0)
-        {
-            return ops.LastChild();
-        }
-
-        return ops.NthLastChild(step, offset);
+        RefuseOfClause(selector);
+        //was previously: an offset of 0 was taken for :last-child
+        return ops.NthLastChild(selector.Step, selector.Offset);
     }
 
     private static Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> GetFunc(
@@ -170,21 +232,29 @@ internal static class ExCssQuery
         {
             if (selector.Class.StartsWith(PseudoClassNames.Not, StringComparison.Ordinal))
             {
-                var sel = selector.Class.Substring(PseudoClassNames.Not.Length + 1, selector.Class.Length - 2 - PseudoClassNames.Not.Length);
-                var parser = new StylesheetParser(true, true, tolerateInvalidValues: true);
-                var styleSheet = parser.Parse(sel);
-                var newSelector = styleSheet.StyleRules.First().Selector;
-                var func = GetFunc(newSelector, ops, ops.Universal());
+                // CodeBrix change: the elements to leave out are looked for in the whole tree. Upstream looked among the
+                // descendants of the candidates, so rect:not(.a) left out nothing.
+                var func = GetFunc(ParseNotArgument(selector), ops, ops.Universal());
                 var descendants = ops.Descendant();
-                var func1 = func;
-                func = f => func1(descendants(f));
-                HashSet<SvgElement> notElements = null;
 
-                pseudoFunc = f => f.Where(e =>
+                pseudoFunc = f =>
                 {
-                    notElements ??= func(f).ToHashSet();
-                    return !notElements.Contains(e);
-                });
+                    var candidates = f.ToList();
+                    if (candidates.Count == 0)
+                    {
+                        return candidates;
+                    }
+
+                    var top = candidates[0];
+                    while (top.Parent != null)
+                    {
+                        top = top.Parent;
+                    }
+
+                    var tree = Enumerable.Repeat(top, 1);
+                    var notElements = func(tree.Concat(descendants(tree))).ToHashSet<SvgElement>(ReferenceEqualityComparer.Instance);
+                    return candidates.Where(e => !notElements.Contains(e));
+                };
             }
             else if (TryGetPseudoArgument(selector.Class, "lang", out var languageRange))
             {
@@ -420,6 +490,23 @@ internal static class ExCssQuery
 
         language = string.Empty;
         return false;
+    }
+
+    // CodeBrix addition: :nth-child(1 of .a) is not supported. Read without its second part it would match other elements.
+    private static void RefuseOfClause(ChildSelector selector)
+    {
+        if (selector.Text.Contains(" of ", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new NotSupportedException("The selector '" + selector.Text + "' is not supported.");
+        }
+    }
+
+    // The selector inside :not(...). The style sheet parser hands the pseudo-class over as text.
+    private static ISelector ParseNotArgument(PseudoClassSelector selector)
+    {
+        var argument = selector.Class.Substring(PseudoClassNames.Not.Length + 1, selector.Class.Length - 2 - PseudoClassNames.Not.Length);
+        var parser = new StylesheetParser(true, true, tolerateInvalidValues: true);
+        return parser.Parse(argument + "{}").StyleRules.First().Selector;
     }
 
     public static int GetSpecificity(this ISelector selector)

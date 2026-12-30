@@ -7,17 +7,25 @@ namespace CodeBrix.SvgParse.Css; //Was previously: namespace Svg.Css;
 internal class ExSvgElementOps : IExCssSelectorOps<SvgElement>
 {
     private readonly SvgElementFactory _elementFactory;
+    private readonly bool _matchDocumentByName;
 
-    public ExSvgElementOps(SvgElementFactory elementFactory)
+    // matchDocumentByName: false leaves the document element out of type selectors and :root, as upstream did; see
+    // ExCssQuery.ReachesDocumentByNameOnly.
+    public ExSvgElementOps(SvgElementFactory elementFactory, bool matchDocumentByName = true)
     {
         _elementFactory = elementFactory;
+        _matchDocumentByName = matchDocumentByName;
     }
 
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> Type(string name)
     {
         if (_elementFactory.AvailableElementsDictionary.TryGetValue(name, out var types))
         {
-            return nodes => nodes.Where(n => types.Contains(n.GetType()));
+            // CodeBrix change: the document element is an SvgDocument (or a class derived from it), a type that is not
+            // in the table; its element is the svg element, SvgFragment. Upstream never matched it, so svg { },
+            // svg rect and svg > rect did not reach the outermost svg element.
+            //was previously: return nodes => nodes.Where(n => types.Contains(n.GetType()));
+            return nodes => nodes.Where(n => types.Contains(_matchDocumentByName && n is SvgDocument ? typeof(SvgFragment) : n.GetType()));
         }
         return nodes => Enumerable.Empty<SvgElement>();
     }
@@ -39,60 +47,107 @@ internal class ExSvgElementOps : IExCssSelectorOps<SvgElement>
 
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> AttributeExists(string name)
     {
-        return nodes => nodes.Where(n => n.ContainsAttribute(name));
+        return nodes => nodes.Where(n => n.TryGetOwnAttribute(name, out _));
     }
 
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> AttributeExact(string name, string value)
     {
-        return nodes => nodes.Where(n => (n.TryGetAttribute(name, out var val) && val == value));
+        return nodes => nodes.Where(n => (n.TryGetOwnAttribute(name, out var val) && val == value));
     }
 
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> AttributeNotMatch(string name, string value)
     {
-        return nodes => nodes.Where(n => (n.TryGetAttribute(name, out var val) && val != value));
+        return nodes => nodes.Where(n => (n.TryGetOwnAttribute(name, out var val) && val != value));
     }
 
+    // CodeBrix change: the four :nth- pseudo-classes. Upstream took the position as an index from 0, so :nth-child(1) picked the
+    // second child, and did not reach the end of the children when a step was given.
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> NthType(int step, int offset)
     {
-        return nodes => nodes.Where(n => n.Parent != null && GetByTypes(n.Parent.Children, step, offset).Contains(n));
+        return nodes => nodes.Where(n => IsNth(n, step, offset, sameType: true, fromEnd: false));
     }
 
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> NthLastType(int step, int offset)
     {
-        return nodes => nodes.Where(n => n.Parent != null && GetByTypes(n.Parent.Children.Reverse(), step, offset).Contains(n));
+        return nodes => nodes.Where(n => IsNth(n, step, offset, sameType: true, fromEnd: true));
+    }
+
+    public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> NthChild(int step, int offset)
+    {
+        return nodes => nodes.Where(n => IsNth(n, step, offset, sameType: false, fromEnd: false));
+    }
+
+    public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> NthLastChild(int step, int offset)
+    {
+        return nodes => nodes.Where(n => IsNth(n, step, offset, sameType: false, fromEnd: true));
+    }
+
+    // Whether the position of the element among its siblings, counted from 1, is step * k + offset for a k of 0 or more.
+    private static bool IsNth(SvgElement element, int step, int offset, bool sameType, bool fromEnd)
+    {
+        if (element.Parent == null)
+        {
+            return false;
+        }
+
+        var siblings = element.Parent.Children;
+        var position = 1;
+        for (var i = fromEnd ? siblings.Count - 1 : 0; i >= 0 && i < siblings.Count; i += fromEnd ? -1 : 1)
+        {
+            if (ReferenceEquals(siblings[i], element))
+            {
+                break;
+            }
+
+            if (!sameType || siblings[i].ElementName == element.ElementName)
+            {
+                position++;
+            }
+        }
+
+        var distance = position - offset;
+        return step == 0 ? distance == 0 : distance % step == 0 && distance / step >= 0;
     }
 
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> AttributeIncludes(string name, string value)
     {
-        return nodes => nodes.Where(n => (n.TryGetAttribute(name, out var val) && val.Split(' ').Contains(value)));
+        return nodes => nodes.Where(n => (n.TryGetOwnAttribute(name, out var val) && val != null && val.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Contains(value)));
     }
 
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> AttributeDashMatch(string name, string value)
     {
         return string.IsNullOrEmpty(value)
              ? (Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>>)(nodes => Enumerable.Empty<SvgElement>())
-             : (nodes => nodes.Where(n => (n.TryGetAttribute(name, out var val) && val.Split('-').Contains(value))));
+             : (nodes => nodes.Where(n => (n.TryGetOwnAttribute(name, out var val) && IsLanguagePrefix(val, value))));
+    }
+
+    // CodeBrix change: [lang|=en] matches en and en-US; upstream matched en in any place, as in x-en.
+    private static bool IsLanguagePrefix(string text, string value)
+    {
+        return text != null
+            && text.StartsWith(value, StringComparison.Ordinal)
+            && (text.Length == value.Length || text[value.Length] == '-');
     }
 
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> AttributePrefixMatch(string name, string value)
     {
         return string.IsNullOrEmpty(value)
              ? (Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>>)(nodes => Enumerable.Empty<SvgElement>())
-             : (nodes => nodes.Where(n => (n.TryGetAttribute(name, out var val) && val.StartsWith(value))));
+             : (nodes => nodes.Where(n => (n.TryGetOwnAttribute(name, out var val) && val?.StartsWith(value, StringComparison.Ordinal) == true)));
     }
 
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> AttributeSuffixMatch(string name, string value)
     {
         return string.IsNullOrEmpty(value)
              ? (Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>>)(nodes => Enumerable.Empty<SvgElement>())
-             : (nodes => nodes.Where(n => (n.TryGetAttribute(name, out var val) && val.EndsWith(value))));
+             : (nodes => nodes.Where(n => (n.TryGetOwnAttribute(name, out var val) && val?.EndsWith(value, StringComparison.Ordinal) == true)));
     }
 
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> AttributeSubstring(string name, string value)
     {
         return string.IsNullOrEmpty(value)
              ? (Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>>)(nodes => Enumerable.Empty<SvgElement>())
-             : (nodes => nodes.Where(n => (n.TryGetAttribute(name, out var val) && val.Contains(value))));
+             : (nodes => nodes.Where(n => (n.TryGetOwnAttribute(name, out var val) && val?.Contains(value) == true)));
     }
 
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> FirstChild()
@@ -103,56 +158,6 @@ internal class ExSvgElementOps : IExCssSelectorOps<SvgElement>
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> LastChild()
     {
         return nodes => nodes.Where(n => n.Parent == null || n.Parent.Children.Last() == n);
-    }
-
-    private IEnumerable<T> GetByIds<T>(IList<T> items, IEnumerable<int> indices)
-    {
-        foreach (var i in indices)
-        {
-            if (i >= 0 && i < items.Count) yield return items[i];
-        }
-    }
-
-    private IEnumerable<SvgElement> GetByTypes(IEnumerable<SvgElement> items, int step, int offset)
-    {
-        Dictionary<string, int> counter = new();
-
-        foreach (var it in items)
-        {
-            var type = it.ElementName;
-            counter.TryGetValue(type, out var count);
-
-            if (offset == count)
-            {
-                yield return it;
-            }
-            else if (offset > count)
-            {
-                if (step != 0)
-                {
-                    if ((count - offset) % step == 0)
-                    {
-                        yield return it;
-                    }
-                }
-            }
-
-            count++;
-            counter[type] = count;
-        }
-    }
-
-    private IEnumerable<T> GetByIdsReverse<T>(IList<T> items, IEnumerable<int> indices)
-    {
-        foreach (var i in indices)
-        {
-            if (i >= 0 && i < items.Count) yield return items[items.Count - 1 - i];
-        }
-    }
-
-    public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> NthChild(int step, int offset)
-    {
-        return nodes => nodes.Where(n => n.Parent != null && GetByIds(n.Parent.Children, step == 0 ? new[]{offset} : (from i in Enumerable.Range(0, n.Parent.Children.Count / step) select step * i + offset)).Contains(n));
     }
 
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> OnlyChild()
@@ -202,28 +207,11 @@ internal class ExSvgElementOps : IExCssSelectorOps<SvgElement>
         return (self.Parent == null ? Enumerable.Empty<SvgElement>() : self.Parent.Children.Skip(self.Parent.Children.IndexOf(self) + 1));
     }
 
-    public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> NthLastChild(int step, int offset)
-    {
-        return nodes => nodes.Where(n => n.Parent != null && GetByIdsReverse(n.Parent.Children, step == 0 ? new[]{offset} : (from i in Enumerable.Range(0, n.Parent.Children.Count / step) select step * i + offset)).Contains(n));
-    }
-
     public Func<IEnumerable<SvgElement>, IEnumerable<SvgElement>> Root()
     {
-        return nodes =>
-        {
-            var node = nodes.FirstOrDefault();
-            if (node == null)
-            {
-                return Enumerable.Empty<SvgElement>();
-            }
-
-            var  root = node;
-            while (root.Parent != null)
-            {
-                root = root.Parent;
-            }
-
-            return new List<SvgElement> { root };
-        };
+        // CodeBrix change: the root element is the document element. Upstream returned the outermost parent of the first
+        // candidate, which is the nameless element the loaders put around the document while they match selectors, so
+        // :root matched nothing; it also returned it for candidates that are not the root (rect:root).
+        return nodes => nodes.Where(n => _matchDocumentByName && n is SvgDocument || n.Parent == null);
     }
 }

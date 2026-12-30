@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Globalization;
+using CodeBrix.SvgParse.Helpers;
 
 namespace CodeBrix.SvgParse; //Was previously: namespace Svg;
 
@@ -139,10 +140,10 @@ internal class SvgViewBoxConverter : TypeConverter
             if (coords.Length != 4)
                 throw new SvgException("The 'viewBox' attribute must be in the format 'minX, minY, width, height'.");
 
-            return new SvgViewBox(float.Parse(coords[0], NumberStyles.Float, CultureInfo.InvariantCulture),
-                float.Parse(coords[1], NumberStyles.Float, CultureInfo.InvariantCulture),
-                float.Parse(coords[2], NumberStyles.Float, CultureInfo.InvariantCulture),
-                float.Parse(coords[3], NumberStyles.Float, CultureInfo.InvariantCulture));
+            return new SvgViewBox(StringParser.ToFloat(coords[0]),
+                StringParser.ToFloat(coords[1]),
+                StringParser.ToFloat(coords[2]),
+                StringParser.ToFloat(coords[3]));
         }
 
         return base.ConvertFrom(context, culture, value);

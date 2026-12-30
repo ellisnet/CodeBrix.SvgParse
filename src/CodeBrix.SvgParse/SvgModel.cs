@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
+using CodeBrix.SvgParse.Helpers;
 
 namespace CodeBrix.SvgParse; //Was previously: namespace Svg;
 
@@ -27,6 +28,8 @@ internal interface ISvgPropertyDescriptor
     Type Type { get; }
     object GetValue(object component);
     void SetValue(object component, ITypeDescriptorContext context, CultureInfo culture, object value);
+    // CodeBrix addition: the conversion SetValue does, on its own; throws when the value is not valid.
+    object ConvertValue(ITypeDescriptorContext context, CultureInfo culture, object value);
     // CodeBrix addition: assigns an already-typed value through the property setter, bypassing the converter.
     void SetTypedValue(object component, object value);
 }
@@ -61,8 +64,21 @@ internal class SvgPropertyDescriptor<T, TU> : ISvgPropertyDescriptor
     {
         if (Converter != null)
         {
-            Setter((T)component, (TU)Converter.ConvertFrom(context, culture, value));
+            Setter((T)component, (TU)ConvertValue(context, culture, value)); //was previously: (TU)Converter.ConvertFrom(context, culture, value)
         }
+    }
+
+    public object ConvertValue(ITypeDescriptorContext context, CultureInfo culture, object value)
+    {
+        // CodeBrix change: the converter of .NET takes "NaN" and "Infinity" for a float; as an attribute they are invalid.
+        if (typeof(TU) == typeof(float) && value is string text && StringParser.IsNumberWord(text))
+            throw new FormatException("The value '" + text + "' is not a number.");
+
+        // CodeBrix addition: which paints and words are valid depends on the property (SvgDocument.CssCompliantColors).
+        if (typeof(TU) == typeof(SvgPaintServer) && value is string paint && Converter.GetType() == typeof(SvgPaintServerFactory))
+            return SvgPaintServerFactory.Create(AttributeName, paint, (SvgDocument)context);
+
+        return (TU)Converter.ConvertFrom(context, culture, value);
     }
 
     public void SetTypedValue(object component, object value)

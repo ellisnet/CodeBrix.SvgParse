@@ -157,6 +157,56 @@ SvgDocumentCompatibilityLoader -- the browser-compatibility loader:
     stylesheets, @import, selector specificity. The repository's own test
     suite uses it for essentially all styling assertions.
 
+Encodings. A path or stream is decoded with the encoding its byte order mark or
+XML declaration names, and as UTF-8 without either. Code pages are included
+(windows-1251, windows-1252, iso-8859-2, koi8-r, shift_jis, gb2312, big5 and
+every other name .NET's CodePagesEncodingProvider knows): the application does
+not have to register that provider, and the library does not register it for the
+process. A UTF-8 byte order mark wins over the declaration of a code page. An
+encoding .NET does not have throws XmlException. For a string (FromSvg) the
+declared encoding means nothing and is ignored; for an XmlReader or XmlDocument
+you pass in, whoever created it has done the decoding, and there a code page
+needs Encoding.RegisterProvider(CodePagesEncodingProvider.Instance) first.
+
+A style sheet loaded with @import is read with the encoding its byte order mark
+or a leading @charset "name"; names, and as UTF-8 without either.
+
+Style sheet selectors. Both loaders match the rules of <style> elements and
+SvgOptions.Css with:
+  - type selectors (svg includes the document element itself), *, .class, #id,
+    [attr], [attr=v], [attr~=v], [attr|=v], [attr^=v], [attr$=v], [attr*=v];
+  - the combinators a b, a > b, a + b and a ~ b;
+  - :root (the document element), :first-child, :last-child, :only-child,
+    :nth-child(), :nth-last-child(), :nth-of-type(), :nth-last-of-type() (an+b,
+    odd, even; positions count from 1), :empty, :not(), :link and :lang().
+    :hover, :active, :focus and :visited never match: nothing is interactive
+    while a document loads;
+  - lists separated by commas. Each member has its own specificity.
+Names of elements are matched with their case, as in XML. A selector that is not
+supported (:first-of-type, ::before, :nth-child(1 of .a)) matches nothing (a Trace
+warning); the other members of its list and the other rules apply. One that is not
+valid CSS (a,,b or > a) drops its whole rule.
+
+A rule that reaches the document element only by its name (svg) or as :root
+applies to it, except for its width and height: the document keeps the size it
+declares, because such rules are usually written for a web page around the SVG,
+and SVG 1.1 has width and height as attributes, not as style properties. A rule
+that reaches it by class, id, attribute or * sets the size too.
+
+The cascade. For each property the declarations rank, highest first:
+  1. !important in the style attribute, 2. !important in a style sheet,
+  3. the style attribute, 4. style sheets, 5. presentation attributes.
+Within a style sheet the higher specificity wins, then the later declaration.
+!important is read in any case; in a presentation attribute it is invalid.
+A declaration with an invalid value counts as not written, so the next one in
+rank applies:
+style="fill: green; fill: nonsense" is green. The words for every property
+(inherit, initial, unset, revert) and var() are valid; except for inherit they are
+not resolved, and leave the property not set.
+The names of properties ignore case, except those of custom properties (--Name).
+text-decoration is a shorthand in CSS 3; TextDecoration has its lines
+(underline, overline, line-through), the color and style have no member.
+
 SvgOptions -- loader configuration (also an IDictionary<string, string>):
 
     new SvgOptions()
@@ -212,6 +262,26 @@ Static, library-wide security controls (they affect every document):
 
     [Flags] enum ExternalType { None = 0, Local = 1, Remote = 2 }
     bool ExternalTypeExtensions.AllowsResolving(this ExternalType, Uri uri)
+
+Static, library-wide reading of colors:
+
+    static bool CssCompliantColors { get; set; }                   // default false
+
+    With true, colors are read exactly as CSS defines them, as a browser does. By
+    default the parser is more tolerant, for legacy content. Turn it on when the
+    documents come from tools that write CSS and must look as in a browser. See
+    CSS-COMPLIANT COLORS below for everything it changes.
+
+        SvgDocument.CssCompliantColors = true;    // at start-up, once
+        var doc = SvgDocument.Open("image.svg");
+
+    It is process-wide: two documents in one process cannot use different
+    settings. It is read when a color is parsed, and parsed colors keep their
+    value, so set it before the first document is loaded and do not change it
+    while documents are in use (a few colors, those reached through "inherit",
+    are parsed only when the property is read). It is a plain static, not meant
+    to be changed while another thread parses. A rendering library built on this
+    package has no name of its own for it: set it here.
 
 Static serialization default:
 
@@ -394,7 +464,7 @@ Rendering hints, visibility and color management:
 Text and font (usable on any element; they inherit down into text):
 
     string FontFamily                       // font-family
-    SvgUnit FontSize                        // font-size
+    SvgUnit FontSize                        // font-size; see the words below
     SvgFontStyle FontStyle                  // font-style
     SvgFontVariant FontVariant              // font-variant
     SvgFontWeight FontWeight                // font-weight
@@ -405,6 +475,17 @@ Text and font (usable on any element; they inherit down into text):
     string BaselineShift                    // baseline-shift (raw string, NOT SvgUnit)
     SvgTextDecoration TextDecoration        // text-decoration
     SvgTextTransformation TextTransformation  // text-transform (note the full name)
+
+    FontSize reads a length, a percentage or a word of CSS 2.1. The absolute words
+    do not depend on the parent. They come back in user units, with 12, the
+    font size of a document that sets none, for medium and a factor of 1.2 from
+    one word to the next:
+        xx-small 6.944   x-small 8.333   small 10      medium 12
+        large    14.4    x-large 17.28   xx-large 20.736
+    larger and smaller come back as 1.2em and 0.8333em. Like every em, ex and
+    percentage in font-size they are relative to the font size of the PARENT:
+    a renderer has to multiply, the property does not. The words are valid for
+    font-size and in the font shorthand only; width="medium" is invalid.
 
 
 SVG VISUAL ELEMENT (SvgVisualElement)
@@ -624,7 +705,9 @@ SvgColorServer : SvgPaintServer
       #rgb, #rgba, #rrggbb, #rrggbbaa
       rgb(r, g, b) / rgba(r, g, b, a)   CSS Color Level 3 comma form
       rgb(r g b / a)                    CSS Color Level 4 space form
-      hsl(h, s%, l%)
+      hsl(h, s%, l%) / hsla(h, s%, l%, a)
+      hsl(h s% l% / a)
+    Function names ignore case, and white space includes line breaks.
     In rgb()/rgba() each channel is a 0-255 number (fractions allowed) OR a
     percentage. The space form may mix the two; the comma form may NOT -
     rgba(0, 50%, 0, 0.5) is invalid, as in browsers - and a comma form may
@@ -634,6 +717,79 @@ SvgColorServer : SvgPaintServer
     alpha matters in practice: LilyPond's SVG backend writes every color in
     that form - rgba(83.5294%, 36.8627%, 0.0000%, 100.0000%) - so a document
     from it parses with its colors and its transparency intact.
+    In hsl()/hsla() the hue is a number of degrees or carries a unit (deg, grad,
+    rad, turn) and wraps around, so hsl(480, ...) is hsl(120, ...); saturation
+    and lightness clamp to 0-100%; the alpha is optional in both functions, a
+    0-1 number or a percentage, and always clamps - the 0-255 rule of rgba() does
+    not apply to it.
+    A color may be followed by an ICC color, as SVG 1.1 has it:
+    green icc-color(profile, 0.11, 0.48, 0.83, 0). The sRGB color in front
+    counts; the profile is not used and is not written back. The same holds in the
+    fallback of a reference, url(#id) green icc-color(...). An ICC part that is
+    not a name and one or more numbers makes the whole value invalid.
+    Not accepted: the CSS system colors (ButtonFace) and the functions of CSS
+    Color Level 4 other than rgb() and hsl(). A color that is not accepted counts
+    as not written.
+    This is the default reading. It accepts several forms CSS does not have; what
+    SvgDocument.CssCompliantColors changes is listed below under CSS-COMPLIANT
+    COLORS.
+
+CSS-COMPLIANT COLORS
+--------------------
+SvgDocument.CssCompliantColors = true reads colors by CSS Color Level 4, with the
+tokens of CSS Syntax Level 3. What CSS does not have is then an invalid value: the
+declaration counts as not written, so the one below it or the inherited or
+initial value applies, wherever the color comes from.
+
+Valid with the setting on:
+  rgb() and rgba() are one function, and so are hsl() and hsla(). Each has
+  - the comma form:  rgb(r, g, b)   rgb(r, g, b, alpha)   hsl(h, s%, l%)
+                     hsl(h, s%, l%, alpha)
+    r, g and b are all numbers or all percentages; s and l are percentages;
+  - the space form:  rgb(r g b)     rgb(r g b / alpha)    hsl(h s l)
+                     hsl(h s l / alpha)
+    numbers and percentages may be mixed, s and l may be numbers (25 is 25%),
+    and any value may be the word none, which is 0.
+  The alpha is a number from 0 to 1 or a percentage. The hue is a number of
+  degrees or has deg, grad, rad or turn. Values out of range clamp, the hue
+  wraps. A comment may stand wherever white space may, and the end of the value
+  closes an open bracket.
+  Names, currentColor, the four hex forms and a well-formed icc-color() behind a
+  color are read the same in both modes.
+
+What the setting changes:
+
+    value                              false (default)       true
+    rgba(0, 127, 0, 2)                 alpha 2 of 255        opaque
+    rgba(255, 0, 0, 128)               alpha 128 of 255      opaque
+    rgb(1/2/3)                         read                  invalid
+    rgb(1 2 3 0.5)                     read, alpha 0.5       invalid
+    rgbx(1, 2, 3)   rgb (1, 2, 3)      read                  invalid
+    rgb/**/(1, 2, 3)                   read                  invalid
+    rgb(1, 2, 3) x                     read                  invalid
+    hsl(120, 100, 25)                  read                  invalid
+    hsl(120, 100%, 25%, x)             read, opaque          invalid
+    hsl(120, 100%, 25%, 1, 2)          read                  invalid
+    hsl(120,, 100%, 25%)               read                  invalid
+    hsl(120 100% 25% 0.5)              read, alpha 0.5       invalid
+    rgb(1., 2, 3)                      read                  invalid
+    rgb(100 %, 0%, 0%)                 read                  invalid
+    a no-break space around a color    ignored               invalid
+    rgb(none 2 3)                      invalid               0, 2, 3
+    rgb(1, /* two */ 2, 3)             invalid               read
+    rgb(1, 2, 3                        invalid               read
+    rgb(1+2+3)   rgb(100%0%0%)         invalid               read
+    fill="" (an empty value)           hides the inherited   invalid
+    fill="url(#a) url(#b)"             read                  invalid
+    stop-color="none" or url(...)      read                  invalid
+      (also color, flood-color, lighting-color)
+    fill="initial"                     not set, inherits     the initial value
+
+Left out on purpose, in both modes: the CSS system colors (ButtonFace); the color
+functions of CSS Color Level 4 other than rgb() and hsl(); calc() and other math
+functions, var(), relative colors (rgb(from ...)) and escapes (\72 ed) inside a
+color; and the rounding of a channel that falls exactly between two values, which
+goes to the even one.
 
 SvgGradientServer (abstract) : SvgPaintServer
     List<SvgGradientStop> Stops { get; }
@@ -660,6 +816,8 @@ SvgGradientStop -- [SvgElement("stop")] : SvgElement
     new SvgGradientStop()
     new SvgGradientStop(SvgUnit offset, SvgColor color)
     SvgColor GetColor(SvgElement parent)         // resolves inherit/currentColor
+    currentColor where neither the element nor an ancestor sets color is black,
+    the initial value of color. That holds for every property, not only here.
 
 SvgPatternServer -- [SvgElement("pattern")] : SvgPaintServer, ISvgViewPort
     SvgUnit X, Y, Width, Height
@@ -958,9 +1116,10 @@ SvgMask -- [SvgElement("mask")] : SvgElement
 
 Elements reference a clip path through SvgVisualElement.ClipPath (a Uri),
 and SvgVisualElement.ClipRule carries clip-rule. There is NO typed Mask
-property: a mask="url(#id)" attribute is kept verbatim in the element's
-CustomAttributes, so read it with element.CustomAttributes["mask"] or
-element.TryGetAttribute("mask", out var value).
+property: mask="url(#id)" is kept as text, so read it with
+element.TryGetAttribute("mask", out var value). It is not in CustomAttributes.
+TryGetAttribute returns the declaration that wins the cascade, whether it comes
+from the attribute, the style attribute or a style sheet.
 
 
 MARKERS
@@ -972,7 +1131,10 @@ SvgMarker -- [SvgElement("marker")] : SvgPathBasedElement, ISvgViewPort
     SvgUnit RefX, RefY                      // virtual; refX, refY
     SvgUnit MarkerWidth, MarkerHeight       // virtual
     SvgMarkerUnits MarkerUnits              // virtual; StrokeWidth | UserSpaceOnUse
-    SvgOrient Orient                        // virtual
+    SvgOrient Orient                        // virtual; "auto",
+                                            //   "auto-start-reverse", a number
+                                            //   of degrees, or an angle with
+                                            //   deg, grad, rad or turn
     SvgViewBox ViewBox                      // virtual
     SvgAspectRatio AspectRatio              // virtual
     SvgOverflow Overflow                    // virtual
@@ -1209,7 +1371,7 @@ SvgAspectRatio (CLASS, not a struct) : ICloneable
     xMinYMid, xMaxYMid, xMinYMax, xMidYMax, xMaxYMax
 
 SvgOrient (CLASS, not a struct)
-    float Angle { get; set; }
+    float Angle { get; set; }                // degrees, whatever unit was parsed
     bool IsAuto { get; set; }
     bool IsAutoStartReverse { get; set; }
     new SvgOrient()
@@ -1309,6 +1471,15 @@ Text and font:
 Paths, animation and filters are listed with their own sections above.
 Note that most of these enums include an Inherit member: "inherit" is a
 real, distinct value here, not a null.
+
+A property getter resolves the word "inherit" itself, also for the properties
+that do not inherit otherwise (opacity, stop-color, stop-opacity, flood-color,
+flood-opacity, lighting-color, overflow): it returns the value of the parent, even
+where the parent is an element that has no such property in this model
+(flood-color on a <filter>), and the default of the property when the parent sets
+none. Attributes this model has no property for (mask,
+text-rendering, image-rendering, writing-mode) stay text; "inherit" in them is
+yours to resolve.
 
 
 INTERFACES (THE ISvg* CONTRACTS)
@@ -2086,6 +2257,8 @@ COMMON PITFALLS TO AVOID
     documents that already exist. It is snapshotted into
     EnableEmitNamedColorsOnSerialization at construction time; set the
     instance property to change an already-loaded document.
+    SvgDocument.CssCompliantColors does not change loaded documents either, and
+    has no instance property: set it before the first document is loaded.
 
 19. DO NOT use System.Drawing types with this library. Use SvgColor,
     SvgPointF, SvgRectangleF and SvgSizeF; add your own conversion helpers
@@ -2202,12 +2375,36 @@ Feature-to-test-file map:
   Text elements, tspan and font properties
     https://github.com/ellisnet/CodeBrix.SvgParse/blob/main/tests/CodeBrix.SvgParse.Tests/SvgTextTests.cs
 
+  Style sheet selectors that reach the document element, combinators
+    https://github.com/ellisnet/CodeBrix.SvgParse/blob/main/tests/CodeBrix.SvgParse.Tests/SvgSelectorTests.cs
+
+  The word "inherit" on properties that do not inherit by themselves
+    https://github.com/ellisnet/CodeBrix.SvgParse/blob/main/tests/CodeBrix.SvgParse.Tests/SvgExplicitInheritTests.cs
+
+  The cascade: !important, invalid declarations, selector lists, specificity
+    https://github.com/ellisnet/CodeBrix.SvgParse/blob/main/tests/CodeBrix.SvgParse.Tests/SvgCascadeTests.cs
+
+  Font sizes: words, lengths, the font shorthand
+    https://github.com/ellisnet/CodeBrix.SvgParse/blob/main/tests/CodeBrix.SvgParse.Tests/SvgFontSizeTests.cs
+
+  Colors with an ICC part
+    https://github.com/ellisnet/CodeBrix.SvgParse/blob/main/tests/CodeBrix.SvgParse.Tests/SvgIccColorTests.cs
+
+  Documents in code pages and other encodings
+    https://github.com/ellisnet/CodeBrix.SvgParse/blob/main/tests/CodeBrix.SvgParse.Tests/SvgDocumentEncodingTests.cs
+
+  Marker orientation with and without a unit
+    https://github.com/ellisnet/CodeBrix.SvgParse/blob/main/tests/CodeBrix.SvgParse.Tests/SvgMarkerOrientTests.cs
+
   Clipping, masking and filter effects
     https://github.com/ellisnet/CodeBrix.SvgParse/blob/main/tests/CodeBrix.SvgParse.Tests/SvgClippingAndFilterTests.cs
 
   Color parsing: rgb()/rgba() with number or percentage channels and alpha,
-  the space-separated form, clamping
+  the space-separated form, clamping; hsl()/hsla()
     https://github.com/ellisnet/CodeBrix.SvgParse/blob/main/tests/CodeBrix.SvgParse.Tests/SvgColorConverterTests.cs
+
+  SvgDocument.CssCompliantColors: every form it changes, in both modes
+    https://github.com/ellisnet/CodeBrix.SvgParse/blob/main/tests/CodeBrix.SvgParse.Tests/SvgCssCompliantColorsTests.cs
 
 To read one as plain text, swap the host for raw.githubusercontent.com:
 
@@ -2345,6 +2542,12 @@ XXE prevention:     SvgDocument.ResolveExternalXmlEntities = ExternalType.None
 Image loading:      SvgDocument.ResolveExternalImages = ExternalType.Local
 Element loading:    SvgDocument.ResolveExternalElements = ExternalType.None
 DTD:                SvgDocument.DisableDtdProcessing = true
+
+--- Reading colors (static, library-wide) ---
+Exactly as in CSS:  SvgDocument.CssCompliantColors = true
+                    // Default false: more tolerant, and an rgba() alpha above 1
+                    // is a number from 0 to 255. Set it before the first
+                    // document is loaded.
 
 --- Serialization options ---
 Named colors:       SvgDocument.EmitNamedColorsOnSerialization = true  // static

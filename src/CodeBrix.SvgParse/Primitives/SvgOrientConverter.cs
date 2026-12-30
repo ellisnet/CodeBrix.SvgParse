@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Globalization;
+using CodeBrix.SvgParse.Helpers;
 
 namespace CodeBrix.SvgParse.Primitives; //Was previously: namespace Svg.DataTypes;
 
@@ -25,9 +26,16 @@ public sealed class SvgOrientConverter : TypeConverter
             case "auto-start-reverse":
                 return new SvgOrient(true, true);
             default:
+                // CodeBrix change: upstream read the number with the current culture and refused an angle with a
+                // unit (45deg, 50grad, 1.5rad, 0.25turn), which left the marker at 0 degrees.
+                //was previously: if (!float.TryParse(value.ToString(), out fTmp))
                 float fTmp;
-                if (!float.TryParse(value.ToString(), out fTmp))
-                    throw new ArgumentOutOfRangeException("value must be a valid float.");
+                if (StringParser.IsNumberWord(value.ToString()) || !float.TryParse(value.ToString(), NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out fTmp))
+                {
+                    if (!AngleParser.TryParseDegrees(value.ToString(), out var degrees))
+                        throw new ArgumentOutOfRangeException("value must be a valid float or an angle.");
+                    fTmp = (float)degrees;
+                }
                 return new SvgOrient(fTmp);
         }
     }

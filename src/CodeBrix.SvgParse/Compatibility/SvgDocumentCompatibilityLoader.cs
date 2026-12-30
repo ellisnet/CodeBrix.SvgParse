@@ -54,12 +54,12 @@ public static class SvgDocumentCompatibilityLoader
             throw new ArgumentNullException(nameof(stream));
         }
 
-        var reader = new SvgTextReader(stream, svgOptions.Entities)
-        {
-            XmlResolver = new SvgDtdResolver(),
-            WhitespaceHandling = WhitespaceHandling.All,
-            DtdProcessing = SvgDocument.DisableDtdProcessing ? DtdProcessing.Ignore : DtdProcessing.Parse,
-        };
+        // CodeBrix change: SvgTextReader.Create honours an encoding declaration that names a code page.
+        //was previously: var reader = new SvgTextReader(stream, svgOptions.Entities) { ... };
+        var reader = SvgTextReader.Create(stream, svgOptions.Entities);
+        reader.XmlResolver = new SvgDtdResolver();
+        reader.WhitespaceHandling = WhitespaceHandling.All;
+        reader.DtdProcessing = SvgDocument.DisableDtdProcessing ? DtdProcessing.Ignore : DtdProcessing.Parse;
 
         return Create<T>(reader, svgOptions.Css, baseUri);
     }

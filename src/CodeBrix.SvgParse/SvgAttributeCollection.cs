@@ -48,7 +48,7 @@ public sealed class SvgAttributeCollection : Dictionary<string, object>
         {
             var result = (TAttributeType)base[attributeName];
 
-            if (IsInheritValue(result))
+            if (IsInheritValue(result) && !IsName(attributeName))
                 inherit = true;
             else
             {
@@ -81,13 +81,22 @@ public sealed class SvgAttributeCollection : Dictionary<string, object>
 
         if (inherited || inherit)
         {
-            var parentAttribute = GetAncestorAttribute(attributeName, inherited); //was previously: _owner.Parent?.Attributes.GetInheritedAttribute<object>(attributeName, inherited);
+            var parentAttribute = GetAncestorAttribute(attributeName, inherited, inherit); //was previously: _owner.Parent?.Attributes.GetInheritedAttribute<object>(attributeName, inherited);
             if (parentAttribute != null)
             {
                 // Only inherited currentColor paint servers need to be cloned. The deep copy
                 // gives each consumer its own deferred-resolution/cache instance, so a child
                 // that overrides "color" no longer reuses the parent's already-resolved value.
-                return (TAttributeType)CloneInheritedCurrentColorPaintServer(parentAttribute);
+                //was previously: return (TAttributeType)CloneInheritedCurrentColorPaintServer(parentAttribute);
+                var inheritedValue = CloneInheritedCurrentColorPaintServer(parentAttribute);
+                if (inherit && !ReferenceEquals(inheritedValue, parentAttribute))
+                {
+                    // CodeBrix change: an explicit "inherit" of currentColor takes the color of the element that says
+                    // so. The caller may resolve against another element (a filtered shape for a filter primitive).
+                    ((SvgDeferredPaintServer)inheritedValue).EnsureServer(_owner);
+                }
+
+                return (TAttributeType)inheritedValue;
             }
         }
 
@@ -100,7 +109,12 @@ public sealed class SvgAttributeCollection : Dictionary<string, object>
     // ancestor, exactly the rules GetInheritedAttribute applies to its own value: a concrete value ends the
     // walk, "inherit" (or a deferred paint server that resolves to inherit) continues it, and an absent value
     // continues it only when the attribute is an inherited property.
-    private object GetAncestorAttribute(string attributeName, bool inherited)
+    //
+    // CodeBrix change: an ancestor that does not model the attribute as a property (a filter has no FloodColor, a
+    // group no Overflow) keeps it as text. Upstream did not look there, so flood-color="inherit" on a feFlood lost the
+    // value of its filter. That text is read only while every element from the consumer up says "inherit"
+    // (explicitInherit): these properties do not inherit by themselves.
+    private object GetAncestorAttribute(string attributeName, bool inherited, bool explicitInherit)
     {
         var steps = 0;
         for (var ancestor = _owner.Parent; ancestor != null; ancestor = ancestor.Parent)
@@ -126,7 +140,15 @@ public sealed class SvgAttributeCollection : Dictionary<string, object>
                     return result;
                 }
             }
+            else if (explicitInherit && ancestor.TryGetStagedStyle(attributeName, out var text))
+            {
+                if (IsInheritValue(text))
+                    inherit = true;
+                else if (_owner.TryConvertAttribute(attributeName, text, out var converted))
+                    return converted;
+            }
 
+            explicitInherit = explicitInherit && inherit;
             if (!(inherited || inherit))
             {
                 return null;
@@ -152,6 +174,12 @@ public sealed class SvgAttributeCollection : Dictionary<string, object>
         }
 
         return value;
+    }
+
+    // CodeBrix addition: attributes that hold a name an author has chosen. "inherit" is an ordinary name in them.
+    private static bool IsName(string attributeName)
+    {
+        return attributeName is "id" or "href" or "in" or "in2" or "result";
     }
 
     private bool IsInheritValue(object value)

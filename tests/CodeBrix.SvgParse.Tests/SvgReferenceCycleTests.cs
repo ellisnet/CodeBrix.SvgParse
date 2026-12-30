@@ -196,14 +196,15 @@ public class SvgReferenceCycleTests
     }
 
     [Fact]
-    public void CurrentColor_OnTheColorPropertyWithNoColorAbove_ResolvesToNoColor()
+    public void CurrentColor_OnTheColorPropertyWithNoColorAbove_ResolvesToBlack()
     {
         var doc = Load("""<rect id="r1" color="currentColor" fill="currentColor" width="10" height="10" />""");
 
         var rect = doc.GetElementById<SvgRectangle>("r1");
         var fill = SvgDeferredPaintServer.TryGet<SvgPaintServer>(rect.Fill, rect);
 
-        Assert.Null(fill);
+        // Black is the initial value of the color property.
+        Assert.Equal(SvgColor.Black, Assert.IsType<SvgColorServer>(fill).ColorValue);
     }
 
     [Fact]

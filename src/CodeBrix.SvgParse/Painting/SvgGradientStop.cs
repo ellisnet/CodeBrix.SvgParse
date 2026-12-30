@@ -81,6 +81,13 @@ public partial class SvgGradientStop : SvgElement
         var core = SvgDeferredPaintServer.TryGet<SvgColorServer>(StopColor, parent);
         if (core == null)
         {
+            // CodeBrix change: currentColor where no element sets color is black (the initial value of color); upstream
+            // threw. See SvgDeferredPaintServer.EnsureServer.
+            if (StopColor is SvgDeferredPaintServer deferred && string.Equals(deferred.DeferredId, "currentColor", StringComparison.Ordinal))
+            {
+                return SvgColor.Black;
+            }
+
             throw new InvalidOperationException("Invalid paint server for gradient stop detected.");
         }
 

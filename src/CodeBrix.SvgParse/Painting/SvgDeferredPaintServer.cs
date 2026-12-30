@@ -127,6 +127,10 @@ public partial class SvgDeferredPaintServer : SvgPaintServer
                     {
                         _concreteServer = TryGet<SvgPaintServer>(nested, colorElement);
                     }
+
+                    // CodeBrix change: where no element sets color, currentColor is the initial value of color: black, as in
+                    // browsers. Upstream left the server unresolved (null), so a gradient stop that uses it was lost.
+                    _concreteServer ??= new SvgColorServer(SvgColor.Black);
                 }
                 finally
                 {

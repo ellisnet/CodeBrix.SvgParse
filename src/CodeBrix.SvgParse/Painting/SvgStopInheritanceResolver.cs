@@ -5,7 +5,7 @@ namespace CodeBrix.SvgParse; //Was previously: namespace Svg;
 
 /// <summary>
 /// Resolves stop-color and stop-opacity with the inheritance rules the SVG 1.1 paint server
-/// model expects.
+/// model expects, and opacity and flood-opacity with the same rules (CodeBrix addition).
 ///
 /// The original upstream attribute walker mostly works for typed properties, but gradients hit
 /// two corner cases that matter for W3C parity:
@@ -54,11 +54,18 @@ internal static class SvgStopInheritanceResolver
 
     public static float ResolveStopOpacity(SvgElement element, bool inherited, float defaultValue)
     {
+        return ResolveOpacity(element, "stop-opacity", inherited, defaultValue);
+    }
+
+    // CodeBrix addition: the same rules for the other opacity properties that do not inherit by themselves (opacity,
+    // flood-opacity), whose typed float property cannot hold the word "inherit" either.
+    public static float ResolveOpacity(SvgElement element, string attributeName, bool inherited, float defaultValue)
+    {
         var steps = 0;
         var inherit = inherited;
         for (var current = element; current != null; current = current.Parent)
         {
-            if (TryGetExplicitStopOpacity(current, out var opacity, out var shouldInherit))
+            if (TryGetExplicitOpacity(current, attributeName, out var opacity, out var shouldInherit))
             {
                 if (!shouldInherit)
                 {
@@ -101,7 +108,9 @@ internal static class SvgStopInheritanceResolver
             }
         }
 
-        if (element.TryGetAttribute("stop-color", out var rawValue) && !string.IsNullOrWhiteSpace(rawValue))
+        // CodeBrix change: the declaration with the highest specificity is read first; TryGetAttribute does not see the
+        // ones that come from a style sheet.
+        if ((element.TryGetStagedStyle("stop-color", out var rawValue) || element.TryGetAttribute("stop-color", out rawValue)) && !string.IsNullOrWhiteSpace(rawValue))
         {
             if (string.Equals(rawValue.Trim(), "inherit", StringComparison.OrdinalIgnoreCase))
             {
@@ -109,21 +118,29 @@ internal static class SvgStopInheritanceResolver
                 return true;
             }
 
-            paintServer = SvgPaintServerFactory.Create(rawValue, element.OwnerDocument);
-            return true;
+            // CodeBrix change: upstream let the exception of an invalid color out of the property getter.
+            try
+            {
+                paintServer = SvgPaintServerFactory.Create("stop-color", rawValue, element.OwnerDocument);
+                return true;
+            }
+            catch (Exception exception) when (exception is SvgException or InvalidCastException)
+            {
+                return false;
+            }
         }
 
         return false;
     }
 
-    private static bool TryGetExplicitStopOpacity(SvgElement element, out float opacity, out bool shouldInherit)
+    private static bool TryGetExplicitOpacity(SvgElement element, string attributeName, out float opacity, out bool shouldInherit)
     {
         opacity = 1f;
         shouldInherit = false;
 
-        if (element.Attributes.ContainsKey("stop-opacity"))
+        if (element.Attributes.ContainsKey(attributeName))
         {
-            var attributeValue = element.Attributes.GetAttribute<object>("stop-opacity");
+            var attributeValue = element.Attributes.GetAttribute<object>(attributeName);
             switch (attributeValue)
             {
                 case float typedOpacity:
@@ -138,7 +155,7 @@ internal static class SvgStopInheritanceResolver
             }
         }
 
-        if (element.TryGetAttribute("stop-opacity", out var rawValue) && !string.IsNullOrWhiteSpace(rawValue))
+        if ((element.TryGetStagedStyle(attributeName, out var rawValue) || element.TryGetAttribute(attributeName, out rawValue)) && !string.IsNullOrWhiteSpace(rawValue))
         {
             if (string.Equals(rawValue.Trim(), "inherit", StringComparison.OrdinalIgnoreCase))
             {

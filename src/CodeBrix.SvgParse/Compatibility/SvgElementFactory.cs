@@ -22,7 +22,7 @@ internal partial class SvgElementFactory
 {
     private const string RawTextDecorationAttributeKey = "__svgskia:text-decoration-raw";
 
-    private readonly StylesheetParser stylesheetParser = new StylesheetParser(true, true, tolerateInvalidValues: true);
+    private readonly StylesheetParser stylesheetParser = new StylesheetParser(true, true, tolerateInvalidValues: true, preserveDuplicateProperties: true);
 
     /// <summary>
     /// Gets a list of available types that can be used when creating an <see cref="SvgElement"/>.
@@ -148,7 +148,10 @@ internal partial class SvgElementFactory
                     var inlineSheet = stylesheetParser.Parse("#a{" + reader.Value + "}");
                     foreach (var rule in inlineSheet.StyleRules)
                         foreach (var declaration in rule.Style)
-                            element.AddStyle(declaration.Name, declaration.Original, SvgElement.StyleSpecificity_InlineStyle);
+                            {
+                            var (name, value) = ReadDeclaration(declaration);
+                            element.AddStyle(name, value, SvgElement.StyleSpecificity_InlineStyle + (declaration.IsImportant ? SvgElement.StyleSpecificity_Important : 0)); //was previously: AddStyle(declaration.Name, declaration.Original, ...)
+                        }
                 }
                 else if (prefix.Length == 0 && localName.Equals("marker"))
                 {
@@ -172,6 +175,61 @@ internal partial class SvgElementFactory
         }
 
         //Trace.TraceInformation("End SetAttributes");
+    }
+
+    /// <summary>
+    /// CodeBrix addition: the name and value of a declaration of a style, as this model has them.
+    /// </summary>
+    /// <remarks>
+    /// The names of CSS properties ignore case. The style sheet parser brings those it knows to lower case and hands the
+    /// others, most of the ones only SVG has, over as written. It also splits <c>text-decoration</c> into the longhands of
+    /// CSS 3; what SVG 1.1 calls text-decoration is the one for the lines.
+    /// </remarks>
+    internal static (string Name, string Value) ReadDeclaration(IProperty declaration)
+    {
+        var name = declaration.Name;
+        if (!name.StartsWith("--", StringComparison.Ordinal)) // the name of a custom property keeps its case
+        {
+            // An attribute of SVG with capitals (markerWidth) has no hyphen and is no style property.
+            var lower = name.ToLowerInvariant();
+            if (name.Contains('-') || IsStyleAttribute(lower))
+                name = lower;
+        }
+
+        var value = name.StartsWith("--", StringComparison.Ordinal) ? declaration.Original : CutAtBlockEnd(declaration.Original);
+        if (name != "text-decoration-line")
+            return (name, value);
+
+        var isInitial = string.Equals(value, "initial", StringComparison.OrdinalIgnoreCase);
+        return ("text-decoration", isInitial ? "none" : value);
+    }
+
+    // An unfinished function takes the end of its block with it, and the style sheet parser closes the bracket behind that:
+    // "hsl(120, 100%, 25%" in a style attribute arrives as "hsl(120, 100%, 25%})". The author wrote what stands in front.
+    private static string CutAtBlockEnd(string value)
+    {
+        if (!value.Contains('}'))
+            return value;
+
+        var depth = 0;
+        var quote = '\0';
+        for (var i = 0; i < value.Length; i++)
+        {
+            var current = value[i];
+            if (quote != '\0')
+            {
+                if (current == quote)
+                    quote = '\0';
+            }
+            else if (current is '"' or '\'')
+                quote = current;
+            else if (current == '{')
+                depth++;
+            else if (current == '}' && depth-- == 0)
+                return value.Substring(0, i).TrimEnd();
+        }
+
+        return value;
     }
 
     private static bool IsStyleAttribute(string name)
@@ -251,7 +309,8 @@ internal partial class SvgElementFactory
             element.CustomAttributes[RawTextDecorationAttributeKey] = attributeValue;
         }
 
-        if (attributeName == "stop-opacity" && string.Equals(attributeValue, "inherit", StringComparison.OrdinalIgnoreCase))
+        // CodeBrix change: opacity and flood-opacity lost the word the same way (upstream: stop-opacity only).
+        if ((attributeName is "stop-opacity" or "flood-opacity" or "opacity") && string.Equals(attributeValue?.Trim(), "inherit", StringComparison.OrdinalIgnoreCase))
         {
             if (isStyle)
             {

@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 
 namespace CodeBrix.SvgParse; //Was previously: namespace Svg;
 
@@ -102,6 +103,7 @@ public partial class SvgFragment : SvgElement, ISvgViewPort
     /// Refers to the size of the font from baseline to baseline when multiple lines of text are set solid in a multiline layout environment.
     /// </summary>
     [SvgAttribute("font-size")]
+    [TypeConverter(typeof(SvgFontSizeConverter))]
     public override SvgUnit FontSize
     {
         get { return GetAttribute("font-size", true, SvgUnit.Empty); }

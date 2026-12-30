@@ -82,7 +82,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="CodeBrix.StyleSheetParse.MitLicenseForever" Version="1.0.340.435" />
+    <PackageReference Include="CodeBrix.StyleSheetParse.MitLicenseForever" Version="1.0.364.124" />
   </ItemGroup>
 
 </Project>

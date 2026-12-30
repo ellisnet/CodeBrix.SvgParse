@@ -23,44 +23,8 @@ public sealed class SvgUnitConverter : TypeConverter
             return SvgUnit.None;
         }
 
-        // Note: these are ad-hoc values based on a factor of about 1.2 between adjacent values
-        // see https://www.w3.org/TR/CSS2/fonts.html#value-def-absolute-size for more information
-
-        if (unit.SequenceEqual("medium".AsSpan()))
-        {
-            // unit = "1em";
-            return new SvgUnit(SvgUnitType.Em, 1f);
-        }
-        if (unit.SequenceEqual("small".AsSpan()))
-        {
-            // unit = "0.8em";
-            return new SvgUnit(SvgUnitType.Em, 0.8f);
-        }
-        if (unit.SequenceEqual("x-small".AsSpan()))
-        {
-            // unit = "0.7em";
-            return new SvgUnit(SvgUnitType.Em, 0.7f);
-        }
-        if (unit.SequenceEqual("xx-small".AsSpan()))
-        {
-            // unit = "0.6em";
-            return new SvgUnit(SvgUnitType.Em, 0.6f);
-        }
-        if (unit.SequenceEqual("large".AsSpan()))
-        {
-            // unit = "1.2em";
-            return new SvgUnit(SvgUnitType.Em, 1.2f);
-        }
-        if (unit.SequenceEqual("x-large".AsSpan()))
-        {
-            // unit = "1.4em";
-            return new SvgUnit(SvgUnitType.Em, 1.4f);
-        }
-        if (unit.SequenceEqual("xx-large".AsSpan()))
-        {
-            // unit = "1.7em";
-            return new SvgUnit(SvgUnitType.Em, 1.7f);
-        }
+        // CodeBrix change: upstream read the words of font-size (medium, small, ...) here, so that width="medium" was a length
+        // too, and made them relative to the font size of the parent. See SvgFontSizeConverter.
 
         var spanLength = unit.Length;
 

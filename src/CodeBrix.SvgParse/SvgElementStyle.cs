@@ -145,7 +145,7 @@ public partial class SvgElement
     [SvgAttribute("opacity")]
     public virtual float Opacity
     {
-        get { return GetAttribute("opacity", false, 1f); }
+        get { return SvgStopInheritanceResolver.ResolveOpacity(this, "opacity", false, 1f); } //was previously: GetAttribute("opacity", false, 1f)
         set { Attributes["opacity"] = FixOpacityValue(value); }
     }
 
@@ -245,6 +245,7 @@ public partial class SvgElement
     /// Refers to the size of the font from baseline to baseline when multiple lines of text are set solid in a multiline layout environment.
     /// </summary>
     [SvgAttribute("font-size")]
+    [TypeConverter(typeof(SvgFontSizeConverter))]
     public virtual SvgUnit FontSize
     {
         get { return GetAttribute("font-size", true, SvgUnit.Empty); }
@@ -369,7 +370,7 @@ public partial class SvgElement
                             sizes = part.Split('/');
                             try
                             {
-                                fontSize = (SvgUnit)(new SvgUnitConverter().ConvertFromInvariantString(sizes[0]));
+                                fontSize = (SvgUnit)(new SvgFontSizeConverter().ConvertFromInvariantString(sizes[0]));
                                 success = true;
                                 FontSize = fontSize;
                             }

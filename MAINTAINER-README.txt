@@ -172,7 +172,12 @@ tests/CodeBrix.SvgParse.Tests uses xunit.v3 with
 xunit.runner.visualstudio and Microsoft.NET.Test.Sdk. There are no opt-in
 environment variables, no external test data and no network access; the
 suite is in-memory SVG strings, except the CSS @import tests, which write
-their stylesheets into a fresh temporary folder and delete it afterwards.
+their stylesheets into a fresh temporary folder and delete it afterwards, and
+the encoding tests, which write a document to a temporary file and delete it.
+
+A test that changes a static of SvgDocument restores it and belongs to a
+collection of its own with DisableParallelization (see
+SvgNamedColorSerializationTests and SvgCssCompliantColorsTests).
 
 The reference-cycle and nesting tests (SvgReferenceCycleTests,
 SvgNestingLimitTests) guard against stack overflows. A regression there ends
@@ -292,6 +297,76 @@ Vendored-source conventions:
     decides how colors are written (upstream consulted the paint server's own
     owner document, which a parsed server does not have), and DeepCopy of a
     document keeps the flag.
+  - Colors (SvgColorConverter): function names ignore case; hsl()/hsla() follow
+    CSS Color (hue as an angle that wraps, clamped saturation and lightness, an
+    alpha that clamps), where upstream took a hue inside one turn only and
+    ignored the alpha.
+  - The default reading of colors departs from CSS on purpose, for legacy content:
+    an rgb()/rgba() alpha greater than 1 is a 0-255 number; loose separators,
+    text around a function, missing percent signs and unusable values in hsl(),
+    and numbers like "1." are accepted; an empty value and a paint where a color
+    belongs are taken; "initial" is no value. SvgDocument.CssCompliantColors (a
+    CodeBrix addition to the public API, a process-wide static, off by default)
+    reads all of them as CSS does. It is the one mode for such departures: do
+    not add a second one, and do not change the default reading, which documents
+    rely on. AGENT-README.txt has the full table; keep it complete.
+    The code: CssColorSyntax holds the grammar (CSS Color 4 on the tokens of CSS
+    Syntax 3), SvgColorConverter.TryParseCssFunction computes the color with the
+    same routines as the default, and SvgPaintServerFactory.Create has the rules
+    that depend on the property. The setting is read there, in ConvertFrom,
+    TryParseAlpha and TryRemoveIccColor, and nowhere else. No parsed color may be
+    cached by its text: the same text means different colors in the two modes.
+    The limits that stay in both modes are in the guide too (system colors, other
+    color functions, calc(), var(), relative colors, escapes, rounding of halves).
+  - Angles (Helpers/AngleParser.cs): deg, grad, rad and turn, shared by the hue
+    of hsl() and marker orient. Upstream refused a unit in orient and read the
+    number with the culture of the thread.
+  - Selectors (ExSvgElementOps): the document element is an SvgDocument, a type
+    that is not in the generated name table, so upstream matched it neither with
+    a type selector (svg > rect) nor with :root. It now counts as svg, and as
+    the root. The width and height of a rule that reaches it only this way are
+    left out on purpose (ExCssQuery.RuleMatch.KeepsItsSize), a departure from
+    browsers, so that documents with a rule like svg { width: 100% } keep the size
+    they declare. Keep it: applying them resizes documents that draw correctly.
+  - Selectors, CSS rules upstream did not follow (ExCssQuery, ExSvgElementOps):
+    :not() leaves out what it names and has the specificity of its argument;
+    the :nth- pseudo-classes count from 1; [a|=b] matches b and b-...; each
+    member of a selector list has its own specificity and fails alone.
+  - The cascade (SvgElement.SelectDeclaration): !important adds
+    StyleSpecificity_Important, and a declaration whose value does not convert
+    is passed over for the next one. The style sheet parser is therefore asked to
+    preserve duplicate properties. TryGetAttribute and ContainsAttribute see what a
+    style sheet sets; upstream hid it, and a mask set by a class was lost.
+  - The names and values of declarations go through SvgElementFactory.
+    ReadDeclaration in every place that reads a style: the style sheet parser
+    hands names it does not know over as written, so they are brought to lower
+    case, and it splits shorthands, so text-decoration-line becomes the
+    text-decoration of SVG 1.1 (upstream lost text-decoration in every style). A
+    shorthand of CSS 3 that is one property in SVG needs the same.
+  - Font sizes (SvgFontSizeConverter, on the two FontSize properties): the absolute
+    words are user units based on 12, larger and smaller are em. Upstream read the
+    absolute words in SvgUnitConverter, as em and for every length. The 12 is a
+    contract with the renderers, which use it for a document without a size.
+  - Numbers: NaN and Infinity, which .NET parses, are refused everywhere
+    (StringParser.IsNumberWord, SvgPropertyDescriptor.ConvertValue).
+  - An icc-color() after a color is read and dropped (SvgColorConverter.
+    TryRemoveIccColor), so the sRGB color counts, as SVG 1.1 says; a malformed one
+    makes the value invalid. The resvg suite has black as its reference there
+    (a-fill-015, a-fill-027), and red for !important (e-style-015): those
+    references are not followed.
+  - "inherit" is an ordinary name in id, href, in, in2 and result.
+  - "inherit": GetAncestorAttribute also reads the text an ancestor keeps for a
+    property it does not model (flood-color on a filter), as long as every element
+    from the consumer up says inherit; SvgStopInheritanceResolver resolves
+    opacity and flood-opacity like stop-opacity, and sees declarations of any
+    specificity.
+  - currentColor without a color above it is black (SvgDeferredPaintServer.
+    EnsureServer, SvgGradientStop.GetColor); upstream had no color there, and a
+    gradient stop was lost.
+  - Encodings: both loaders open streams through SvgTextReader.Create, which reads
+    the XML declaration and decodes a code page itself; an imported style sheet is
+    read with its @charset (EncodingFinder). The library must not call
+    Encoding.RegisterProvider: that would change the whole process.
   - Small fixes: SvgGlyph/SvgFont default getters no longer throw when the
     glyph is outside a <font> or the font has no <font-face>;
     TryGetAttribute no longer throws for an attribute stored as null.

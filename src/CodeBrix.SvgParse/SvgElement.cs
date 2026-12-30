@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 using System.Net.Http;
 using System.Reflection;
@@ -16,6 +17,8 @@ public abstract partial class SvgElement : ISvgElement, ISvgTransformable, IClon
 {
     internal const int StyleSpecificity_PresAttribute = 0;
     internal const int StyleSpecificity_InlineStyle = 1 << 16;
+    // CodeBrix addition: added to the specificity of a declaration with !important, which so wins over every one without.
+    internal const int StyleSpecificity_Important = 1 << 24;
     internal SvgElement _parent;
     private string _elementName;
     private SvgAttributeCollection _attributes;
@@ -79,9 +82,50 @@ public abstract partial class SvgElement : ISvgElement, ISvgTransformable, IClon
         {
             var styles = new Dictionary<string, SortedDictionary<int, string>>();
             foreach (var s in _styles)
-                if (!SvgElementFactory.SetPropertyValue(this, string.Empty, s.Key, s.Value.Last().Value, OwnerDocument, true))
+                if (!SvgElementFactory.SetPropertyValue(this, string.Empty, s.Key, SelectDeclaration(s.Key, s.Value), OwnerDocument, true)) //was previously: s.Value.Last().Value
                     styles.Add(s.Key, s.Value);
             _styles = styles;
+        }
+    }
+
+    // CodeBrix addition: the declaration that applies: the one that wins the cascade among those with a valid value. CSS
+    // drops an invalid declaration while it reads the style, so the one it would have hidden counts; upstream took the
+    // winner and then dropped the property. When none is valid the winner is returned, and setting it fails as before.
+    private string SelectDeclaration(string name, SortedDictionary<int, string> rules)
+    {
+        if (rules.Count == 1)
+            return rules.First().Value;
+
+        ISvgPropertyDescriptor descriptor = null;
+        foreach (var text in rules.Values.Reverse())
+        {
+            descriptor ??= FindPropertyDescriptor(name);
+            if (descriptor?.Converter == null || IsValidWithoutConversion(text) || TryConvert(descriptor, text, out _))
+                return text;
+        }
+
+        return rules.Last().Value;
+    }
+
+    // The words every property takes, and var(), whose value CSS learns too late to fall back to another declaration.
+    private static bool IsValidWithoutConversion(string text)
+    {
+        return text != null
+            && (text.Trim().ToLowerInvariant() is "inherit" or "initial" or "unset" or "revert" or "revert-layer"
+                || text.Contains("var(", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private bool TryConvert(ISvgPropertyDescriptor descriptor, string text, out object value)
+    {
+        try
+        {
+            value = descriptor.ConvertValue(OwnerDocument, CultureInfo.InvariantCulture, text);
+            return value != null;
+        }
+        catch (Exception)
+        {
+            value = null;
+            return false;
         }
     }
 
@@ -90,8 +134,9 @@ public abstract partial class SvgElement : ISvgElement, ISvgTransformable, IClon
     public bool ContainsAttribute(string name)
     {
         return (this.Attributes.ContainsKey(name) || this.CustomAttributes.ContainsKey(name) ||
-            (_styles.TryGetValue(name, out SortedDictionary<int, string> rules))
-            && (rules.ContainsKey(StyleSpecificity_InlineStyle) || rules.ContainsKey(StyleSpecificity_PresAttribute)));
+            _styles.ContainsKey(name));
+        //was previously: (_styles.TryGetValue(name, out SortedDictionary<int, string> rules))
+        //    && (rules.ContainsKey(StyleSpecificity_InlineStyle) || rules.ContainsKey(StyleSpecificity_PresAttribute)));
     }
     /// <summary>Gets or sets the TryGetAttribute(string, out string).</summary>
     /// <summary>Attempts to perform the TryGetAttribute(string, out string) operation.</summary>
@@ -103,13 +148,59 @@ public abstract partial class SvgElement : ISvgElement, ISvgTransformable, IClon
             return true;
         }
         if (this.CustomAttributes.TryGetValue(name, out value)) return true;
-        if (_styles.TryGetValue(name, out SortedDictionary<int, string> rules))
+        // CodeBrix change: the declaration that wins the cascade, wherever it comes from. Upstream returned only what the style
+        // attribute or a presentation attribute says, so a property without a member here (mask, writing-mode) had no
+        // effect when a style sheet set it. Attribute selectors still see the element's own only: TryGetOwnAttribute.
+        if (_styles.TryGetValue(name, out SortedDictionary<int, string> rules) && rules.Count > 0)
         {
-            // Get staged styles that are
-            if (rules.TryGetValue(StyleSpecificity_InlineStyle, out value)) return true;
-            if (rules.TryGetValue(StyleSpecificity_PresAttribute, out value)) return true;
+            value = rules.Last().Value;
+            return true;
         }
         return false;
+    }
+
+    // What an attribute selector of a style sheet sees: the attributes of the element and its own style, not what a style
+    // sheet has set. A style attribute can hold several declarations of a property and ones with !important; the winner counts.
+    internal bool TryGetOwnAttribute(string name, out string value)
+    {
+        if (!_styles.TryGetValue(name, out var rules)
+            || this.Attributes.ContainsKey(name)
+            || this.CustomAttributes.ContainsKey(name))
+        {
+            return TryGetAttribute(name, out value);
+        }
+
+        var found = rules.TryGetValue(StyleSpecificity_PresAttribute, out value);
+        foreach (var rule in rules)
+        {
+            if ((rule.Key & StyleSpecificity_InlineStyle) != 0)
+            {
+                value = rule.Value;
+                found = true;
+            }
+        }
+
+        return found;
+    }
+
+    // CodeBrix addition: the text of a style or presentation attribute this element keeps because it has no property of
+    // that name (or keeps the word "inherit" of), taken from the declaration with the highest specificity.
+    internal bool TryGetStagedStyle(string name, out string value)
+    {
+        value = null;
+        if (!_styles.TryGetValue(name, out var rules) || rules.Count == 0)
+            return false;
+
+        value = rules.Last().Value;
+        return !string.IsNullOrWhiteSpace(value);
+    }
+
+    // CodeBrix addition: converts text the way assigning the attribute would, without assigning it.
+    internal bool TryConvertAttribute(string attributeName, string text, out object value)
+    {
+        value = null;
+        var descriptor = FindPropertyDescriptor(attributeName);
+        return descriptor?.Converter != null && TryConvert(descriptor, text, out value);
     }
 
     /// <summary>Gets or sets the HttpClient.</summary>

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using CodeBrix.SvgParse.Helpers;
 
 namespace CodeBrix.SvgParse; //Was previously: namespace Svg;
 
@@ -171,7 +172,7 @@ public abstract partial class SvgTextBase : SvgVisualElement
                 _rotate = value;
                 _rotations.Clear();
                 _rotations.AddRange(from r in _rotate.Split(new char[] { ',', ' ', '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries)
-                                    select float.Parse(r, NumberStyles.Any, CultureInfo.InvariantCulture));
+                                    select StringParser.ToFloatAny(r));
                 IsPathDirty = true;
             }
             Attributes["rotate"] = value;

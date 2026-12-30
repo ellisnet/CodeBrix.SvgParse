@@ -26,7 +26,7 @@ namespace CodeBrix.SvgParse
             ["overflow"] = new SvgPropertyDescriptor<CodeBrix.SvgParse.SvgFragment, CodeBrix.SvgParse.SvgOverflow>(DescriptorType.Property, "overflow", "http://www.w3.org/2000/svg", new CodeBrix.SvgParse.SvgOverflowConverter(), (t) => t.Overflow, (t, v) => t.Overflow = v),
             ["viewBox"] = new SvgPropertyDescriptor<CodeBrix.SvgParse.SvgFragment, CodeBrix.SvgParse.SvgViewBox>(DescriptorType.Property, "viewBox", "http://www.w3.org/2000/svg", new CodeBrix.SvgParse.SvgViewBoxConverter(), (t) => t.ViewBox, (t, v) => t.ViewBox = v),
             ["preserveAspectRatio"] = new SvgPropertyDescriptor<CodeBrix.SvgParse.SvgFragment, CodeBrix.SvgParse.SvgAspectRatio>(DescriptorType.Property, "preserveAspectRatio", "http://www.w3.org/2000/svg", new CodeBrix.SvgParse.Primitives.SvgPreserveAspectRatioConverter(), (t) => t.AspectRatio, (t, v) => t.AspectRatio = v),
-            ["font-size"] = new SvgPropertyDescriptor<CodeBrix.SvgParse.SvgFragment, CodeBrix.SvgParse.SvgUnit>(DescriptorType.Property, "font-size", "http://www.w3.org/2000/svg", new CodeBrix.SvgParse.SvgUnitConverter(), (t) => t.FontSize, (t, v) => t.FontSize = v),
+            ["font-size"] = new SvgPropertyDescriptor<CodeBrix.SvgParse.SvgFragment, CodeBrix.SvgParse.SvgUnit>(DescriptorType.Property, "font-size", "http://www.w3.org/2000/svg", new CodeBrix.SvgParse.SvgFontSizeConverter(), (t) => t.FontSize, (t, v) => t.FontSize = v),
             ["font-family"] = new SvgPropertyDescriptor<CodeBrix.SvgParse.SvgFragment, System.String>(DescriptorType.Property, "font-family", "http://www.w3.org/2000/svg", new System.ComponentModel.StringConverter(), (t) => t.FontFamily, (t, v) => t.FontFamily = v),
         };
 

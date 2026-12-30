@@ -32,7 +32,12 @@ internal class SvgPaintServerFactory : TypeConverter
         if (value == null)
             return SvgPaintServer.NotSet;
 
-        var colorValue = value.Trim();
+        var cssCompliant = SvgDocument.CssCompliantColors;
+        var colorValue = cssCompliant ? CssColorSyntax.Normalize(value) : value.Trim();
+        // CodeBrix addition: an empty value is invalid in CSS; by default it hides what the element would inherit.
+        if (cssCompliant && colorValue.Length == 0)
+            throw new SvgException("The value of a color is missing.");
+
         // If it's pointing to a paint server
         if (string.IsNullOrEmpty(colorValue))
             return SvgPaintServer.NotSet;
@@ -56,7 +61,13 @@ internal class SvgPaintServerFactory : TypeConverter
 
             var id = colorValue.Substring(0, nextIndex);
 
-            colorValue = colorValue.Substring(nextIndex).Trim();
+            colorValue = colorValue.Substring(nextIndex);
+            colorValue = cssCompliant ? CssColorSyntax.Normalize(colorValue) : colorValue.Trim();
+            // CodeBrix addition: only none or a color can follow a reference.
+            if (cssCompliant
+                && (colorValue.StartsWith("url(", StringComparison.OrdinalIgnoreCase) || colorValue.Equals("inherit", StringComparison.OrdinalIgnoreCase)))
+                throw new SvgException("The fallback of a paint reference must be 'none' or a color: '" + value + "'");
+
             var fallbackServer = string.IsNullOrEmpty(colorValue) ? null : Create(colorValue, document);
 
             // This is the main behavioral difference from the upstream file: thread the
@@ -65,8 +76,43 @@ internal class SvgPaintServerFactory : TypeConverter
             return new SvgDeferredPaintServer(document, id, fallbackServer);
         }
 
+        // CodeBrix addition: SVG 1.1 lets an icc-color() follow the color; the sRGB color in front counts.
+        if (SvgColorConverter.TryRemoveIccColor(colorValue, out var sRgbColor)
+            && sRgbColor.Equals("currentColor", StringComparison.OrdinalIgnoreCase))
+            return new SvgDeferredPaintServer(document, "currentColor");
+
         // Otherwise try and parse as color
         return new SvgColorServer((SvgColor)_colorConverter.ConvertFrom(colorValue));
+    }
+
+    /// <summary>
+    /// CodeBrix addition: <see cref="Create(string, SvgDocument)"/> for the value of a known property. With
+    /// <see cref="SvgDocument.CssCompliantColors"/> set it refuses a paint (<c>none</c>, <c>url()</c>) where the property takes
+    /// a color, and gives <c>initial</c> its meaning; by default the first is accepted and the second is not a value.
+    /// </summary>
+    public static SvgPaintServer Create(string propertyName, string value, SvgDocument document)
+    {
+        if (value != null && SvgDocument.CssCompliantColors)
+        {
+            var text = CssColorSyntax.Normalize(value);
+            if (text.Equals("initial", StringComparison.OrdinalIgnoreCase))
+            {
+                return propertyName switch
+                {
+                    "stroke" => SvgPaintServer.None,
+                    "lighting-color" => new SvgColorServer(SvgColor.White),
+                    _ => new SvgColorServer(SvgColor.Black)
+                };
+            }
+
+            if ((propertyName is "color" or "stop-color" or "flood-color" or "lighting-color")
+                && (text.Equals("none", StringComparison.OrdinalIgnoreCase) || text.StartsWith("url(", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new SvgException("The property '" + propertyName + "' takes a color, not '" + text + "'.");
+            }
+        }
+
+        return Create(value, document);
     }
 
     public override object ConvertFrom(ITypeDescriptorContext context, CultureInfo culture, object value)

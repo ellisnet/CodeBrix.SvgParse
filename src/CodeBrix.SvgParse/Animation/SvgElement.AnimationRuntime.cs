@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
@@ -155,9 +156,25 @@ public abstract partial class SvgElement
         }
     }
 
+    // The descriptors are the same objects for every element of a class, so the search is done once for each.
+    private static readonly ConcurrentDictionary<(Type Class, string AttributeName), ISvgPropertyDescriptor> _propertyDescriptors = new();
+
     private ISvgPropertyDescriptor FindPropertyDescriptor(string attributeName)
     {
-        return GetProperties().FirstOrDefault(p => p.DescriptorType == DescriptorType.Property && p.AttributeName == attributeName);
+        var key = (GetType(), attributeName);
+        if (_propertyDescriptors.TryGetValue(key, out var descriptor))
+        {
+            return descriptor;
+        }
+
+        descriptor = GetProperties().FirstOrDefault(p => p.DescriptorType == DescriptorType.Property && p.AttributeName == attributeName);
+        if (descriptor != null)
+        {
+            // Names without a property are not kept: a document can have any number of them.
+            _propertyDescriptors.TryAdd(key, descriptor);
+        }
+
+        return descriptor;
     }
 
     private bool TryReadProperty(ISvgPropertyDescriptor descriptor, out object value)

@@ -1,5 +1,6 @@
 using CodeBrix.StyleSheetParse;
 using CodeBrix.SvgParse.Css;
+using CodeBrix.SvgParse.Helpers;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -65,7 +66,7 @@ internal static class SvgCssCompatibilityProcessor
             return;
         }
 
-        var stylesheetParser = new StylesheetParser(true, true, tolerateInvalidValues: true);
+        var stylesheetParser = new StylesheetParser(true, true, tolerateInvalidValues: true, preserveDuplicateProperties: true);
         var stylesheet = stylesheetParser.Parse(cssTotal);
         var rootNode = new NonSvgElement();
         rootNode.Children.Add(svgDocument);
@@ -76,12 +77,11 @@ internal static class SvgCssCompatibilityProcessor
                 try
                 {
                     var projectsLinkStylesToText = ContainsLinkPseudoClass(rule.Selector);
-                    var specificity = rule.Selector.GetSpecificity();
                     List<AppliedDeclaration> declarations = null;
-                    var elemsToStyle = rootNode.QuerySelectorAll(rule.Selector, elementFactory);
-
-                    foreach (var elem in elemsToStyle)
+                    //was previously: var elemsToStyle = rootNode.QuerySelectorAll(rule.Selector, elementFactory);
+                    foreach (var match in rootNode.MatchRule(rule.Selector, elementFactory))
                     {
+                        var elem = match.Element;
                         declarations ??= CreateAppliedDeclarations();
 
                         SvgTextBase textContainer = null;
@@ -90,6 +90,12 @@ internal static class SvgCssCompatibilityProcessor
 
                         foreach (var declaration in declarations)
                         {
+                            if (match.KeepsItsSize && (declaration.Name is "width" or "height"))
+                            {
+                                continue;
+                            }
+
+                            var specificity = match.GetSpecificity(declaration.IsImportant);
                             elem.AddStyle(declaration.Name, declaration.Value, specificity);
 
                             if (projectsToTextContainer)
@@ -104,7 +110,8 @@ internal static class SvgCssCompatibilityProcessor
                         var result = new List<AppliedDeclaration>();
                         foreach (var declaration in rule.Style)
                         {
-                            result.Add(new AppliedDeclaration(declaration.Name, declaration.Original));
+                            var (name, value) = SvgElementFactory.ReadDeclaration(declaration);
+                            result.Add(new AppliedDeclaration(name, value, declaration.IsImportant)); //was previously: declaration.Name, declaration.Original
                         }
 
                         return result;
@@ -1192,7 +1199,7 @@ internal static class SvgCssCompatibilityProcessor
 
         try
         {
-            return new SvgCssStyleSource(File.ReadAllText(localPath), stylesheetUri);
+            return new SvgCssStyleSource(ReadStylesheet(localPath), stylesheetUri); //was previously: File.ReadAllText(localPath)
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException)
         {
@@ -1201,13 +1208,43 @@ internal static class SvgCssCompatibilityProcessor
         }
     }
 
+    // CodeBrix addition: a style sheet is read with the encoding its byte order mark or its @charset rule names, and as
+    // UTF-8 without either (CSS 2.1, section 4.4). The rule counts only in the exact form @charset "name"; at the very start.
+    private static string ReadStylesheet(string path)
+    {
+        var bytes = File.ReadAllBytes(path);
+        Encoding encoding = null;
+        var prefix = "@charset \""u8;
+        if (bytes.AsSpan().StartsWith(prefix))
+        {
+            var name = bytes.AsSpan(prefix.Length);
+            var end = name.IndexOf("\";"u8);
+            if (end > 0)
+            {
+                encoding = EncodingFinder.Find(Encoding.ASCII.GetString(name.Slice(0, end)));
+            }
+
+            // The rule was read as ASCII, so a name of UTF-16 or UTF-32 cannot be true.
+            if (encoding is UnicodeEncoding or UTF32Encoding)
+            {
+                encoding = null;
+            }
+        }
+
+        using var reader = new StreamReader(new MemoryStream(bytes), encoding ?? Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
+    }
+
     private readonly struct AppliedDeclaration
     {
-        public AppliedDeclaration(string name, string value)
+        public AppliedDeclaration(string name, string value, bool isImportant)
         {
             Name = name;
             Value = value;
+            IsImportant = isImportant;
         }
+
+        public bool IsImportant { get; }
 
         public string Name { get; }
 

@@ -53,6 +53,31 @@ public partial class SvgDocument : SvgFragment, ITypeDescriptorContext
     /// </summary>
     public static bool EmitNamedColorsOnSerialization { get; set; } = false;
 
+    /// <summary>
+    /// Whether colors are read exactly as CSS defines them, as a browser does. Defaults to <c>false</c>, which is more
+    /// tolerant, for legacy content.
+    /// <para>
+    /// When <c>true</c>, an alpha greater than 1 in <c>rgb()</c> and <c>rgba()</c> is opaque; by default it is a number on
+    /// the 0-255 scale, so that <c>rgba(0, 127, 0, 2)</c> is almost invisible and <c>rgba(255, 0, 0, 128)</c> is half
+    /// transparent. An alpha from 0 to 1 and an alpha in percent mean the same either way.
+    /// </para>
+    /// <para>
+    /// When <c>true</c>, values CSS does not have are invalid, and so count as not written: <c>rgb(1/2/3)</c> and
+    /// <c>rgb(1 2 3 0.5)</c> (separators), <c>rgbx(1, 2, 3)</c> and <c>rgb(1, 2, 3) x</c> (text around a function),
+    /// <c>hsl(120, 100, 25)</c> (no percent signs), <c>hsl(120, 100%, 25%, x)</c> (unusable, further or empty values),
+    /// <c>rgb(1., 2, 3)</c> (a number that ends with a point), an empty value, and <c>none</c> or <c>url()</c> in a property
+    /// that takes a color only. A few forms that only CSS has are read, such as <c>rgb(none 2 3)</c>, and <c>initial</c> is
+    /// the initial value of the property. The guide of the package has the full table.
+    /// </para>
+    /// <para>
+    /// The setting applies to the whole process and is read at the moment a color is parsed; colors that have been
+    /// parsed keep their value. Set it once, before the first document is loaded: some colors (those reached through
+    /// <c>inherit</c>) are parsed only when a property is read, and it is not meant to be changed while documents are
+    /// being parsed on any thread.
+    /// </para>
+    /// </summary>
+    public static bool CssCompliantColors { get; set; } = false;
+
     private static int? pointsPerInch;
 
     /// <summary>Gets or sets the PointsPerInch.</summary>
@@ -337,12 +362,12 @@ public partial class SvgDocument : SvgFragment, ITypeDescriptorContext
         }
 
         // Don't close the stream via a dispose: that is the client's job.
-        var reader = new SvgTextReader(stream, svgOptions.Entities)
-        {
-            XmlResolver = new SvgDtdResolver(),
-            WhitespaceHandling = WhitespaceHandling.Significant,
-            DtdProcessing = DisableDtdProcessing ? DtdProcessing.Ignore : DtdProcessing.Parse,
-        };
+        // CodeBrix change: SvgTextReader.Create honours an encoding declaration that names a code page.
+        //was previously: var reader = new SvgTextReader(stream, svgOptions.Entities) { ... };
+        var reader = SvgTextReader.Create(stream, svgOptions.Entities);
+        reader.XmlResolver = new SvgDtdResolver();
+        reader.WhitespaceHandling = WhitespaceHandling.Significant;
+        reader.DtdProcessing = DisableDtdProcessing ? DtdProcessing.Ignore : DtdProcessing.Parse;
         return Create<T>(reader, svgOptions.Css);
     }
 
@@ -404,7 +429,7 @@ public partial class SvgDocument : SvgFragment, ITypeDescriptorContext
         if (styles.Any())
         {
             var cssTotal = string.Join(Environment.NewLine, styles.Select(s => s.Content).ToArray());
-            var stylesheetParser = new StylesheetParser(true, true, tolerateInvalidValues: true);
+            var stylesheetParser = new StylesheetParser(true, true, tolerateInvalidValues: true, preserveDuplicateProperties: true);
             var stylesheet = stylesheetParser.Parse(cssTotal);
 
             foreach (var rule in stylesheet.StyleRules)
@@ -413,11 +438,15 @@ public partial class SvgDocument : SvgFragment, ITypeDescriptorContext
                     var rootNode = new NonSvgElement();
                     rootNode.Children.Add(svgDocument);
 
-                    var elemsToStyle = rootNode.QuerySelectorAll(rule.Selector, elementFactory);
-                    foreach (var elem in elemsToStyle)
+                    //was previously: var elemsToStyle = rootNode.QuerySelectorAll(rule.Selector, elementFactory);
+                    foreach (var match in rootNode.MatchRule(rule.Selector, elementFactory))
                         foreach (var declaration in rule.Style)
                         {
-                            elem.AddStyle(declaration.Name, declaration.Original, rule.Selector.GetSpecificity());
+                            var (name, value) = SvgElementFactory.ReadDeclaration(declaration);
+                            if (match.KeepsItsSize && (name is "width" or "height"))
+                                continue;
+
+                            match.Element.AddStyle(name, value, match.GetSpecificity(declaration.IsImportant));
                         }
                 }
                 catch (Exception ex)

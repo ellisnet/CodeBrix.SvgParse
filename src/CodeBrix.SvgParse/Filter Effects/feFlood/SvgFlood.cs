@@ -17,7 +17,7 @@ public partial class SvgFlood : SvgFilterPrimitive
     [SvgAttribute("flood-opacity")]
     public virtual float FloodOpacity
     {
-        get { return GetAttribute("flood-opacity", true, 1f); }
+        get { return SvgStopInheritanceResolver.ResolveOpacity(this, "flood-opacity", false, 1f); } //was previously: GetAttribute("flood-opacity", true, 1f)
         set { Attributes["flood-opacity"] = FixOpacityValue(value); }
     }
 

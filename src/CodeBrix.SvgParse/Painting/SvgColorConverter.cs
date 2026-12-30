@@ -1,11 +1,12 @@
 using System;
 using System.ComponentModel;
 using System.Globalization;
+using CodeBrix.SvgParse.Helpers;
 
 namespace CodeBrix.SvgParse;
 
 /// <summary>
-/// Converts string representations of colors (hex, rgb(), rgba(), hsl(), named) into
+/// Converts string representations of colors (hex, rgb(), rgba(), hsl(), hsla(), named) into
 /// <see cref="SvgColor"/> values, and back to string form for serialization.
 /// </summary>
 public class SvgColorConverter : TypeConverter
@@ -16,6 +17,27 @@ public class SvgColorConverter : TypeConverter
     {
         if (sourceType == typeof(string)) return true;
         return base.CanConvertFrom(context, sourceType);
+    }
+
+    // White space that is none in CSS (a no-break space); the lookup of names would take it away.
+    private static bool HasOuterWhiteSpace(string color)
+    {
+        return color.Length > 0 && (char.IsWhiteSpace(color[0]) || char.IsWhiteSpace(color[color.Length - 1]));
+    }
+
+    /// <summary>
+    /// Parses a color function in exactly the forms CSS has; see <see cref="CssColorSyntax"/>. The values mean what they
+    /// mean by default, except for an alpha greater than 1.
+    /// </summary>
+    private static bool TryParseCssFunction(string color, out SvgColor result)
+    {
+        result = default;
+        if (!CssColorSyntax.TryReadFunction(color, out var isHsl, out var values))
+            return false;
+
+        return isHsl
+            ? TryCreateFromHsl(values[0], values[1], values[2], values.Length > 3 ? values[3] : null, out result)
+            : TryCreateFromRgb(values, out result);
     }
 
     /// <summary>Gets or sets the CanConvertTo(ITypeDescriptorContext, Type).</summary>
@@ -32,39 +54,34 @@ public class SvgColorConverter : TypeConverter
     {
         if (value is string color)
         {
-            color = color.Trim();
+            var cssCompliant = SvgDocument.CssCompliantColors;
+            color = cssCompliant ? CssColorSyntax.Normalize(color) : color.Trim();
 
+            // CodeBrix addition: the profile is not used, so the sRGB color in front of an icc-color() counts.
+            if (TryRemoveIccColor(color, out var sRgbColor))
+                color = sRgbColor;
+
+            if (cssCompliant && (color.Contains('(') || HasOuterWhiteSpace(color)))
+            {
+                if (TryParseCssFunction(color, out var css))
+                    return css;
+                throw new SvgException("Color is in an invalid format: '" + color + "'");
+            }
+
+            // CodeBrix change: CSS function names ignore case, so RGB(...) and HSL(...) are the same functions.
             // rgb(...) / rgba(...)
-            if (color.StartsWith("rgb", StringComparison.InvariantCulture))
+            if (color.StartsWith("rgb", StringComparison.OrdinalIgnoreCase)) //was previously: StringComparison.InvariantCulture
             {
                 if (TryParseRgbFunction(color, out var rgb))
                     return rgb;
                 throw new SvgException("Color is in an invalid format: '" + color + "'");
             }
-            // hsl(...)
-            else if (color.StartsWith("hsl", StringComparison.InvariantCulture))
+            // hsl(...) / hsla(...)
+            else if (color.StartsWith("hsl", StringComparison.OrdinalIgnoreCase)) //was previously: StringComparison.InvariantCulture
             {
-                try
-                {
-                    int start = color.IndexOf("(", StringComparison.InvariantCulture) + 1;
-                    string[] values = color
-                        .Substring(start, color.IndexOf(")", StringComparison.InvariantCulture) - start)
-                        .Split(new char[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
-
-                    if (values[1].EndsWith("%", StringComparison.InvariantCulture))
-                        values[1] = values[1].TrimEnd('%');
-                    if (values[2].EndsWith("%", StringComparison.InvariantCulture))
-                        values[2] = values[2].TrimEnd('%');
-
-                    double h = double.Parse(values[0], CultureInfo.InvariantCulture) / 360.0;
-                    double s = double.Parse(values[1], CultureInfo.InvariantCulture) / 100.0;
-                    double l = double.Parse(values[2], CultureInfo.InvariantCulture) / 100.0;
-                    return Hsl2Rgb(h, s, l);
-                }
-                catch
-                {
-                    throw new SvgException("Color is in an invalid format: '" + color + "'");
-                }
+                if (TryParseHslFunction(color, out var hsl))
+                    return hsl;
+                throw new SvgException("Color is in an invalid format: '" + color + "'");
             }
             // #hex
             else if (color.StartsWith("#", StringComparison.InvariantCulture))
@@ -121,6 +138,7 @@ public class SvgColorConverter : TypeConverter
     /// <see cref="SvgColor"/>.
     /// </summary>
     /// <remarks>
+    /// The default reading, with its tolerances; see <see cref="TryParseCssFunction"/> for the other.
     /// Accepts both the CSS Color Level 3 comma form and the CSS Color Level 4 space form
     /// (<c>rgb(r g b / a)</c>). Each channel may be a number (0-255, fractions allowed) or a
     /// percentage. The space form may mix the two; the comma form may not (CSS Color Level 4
@@ -152,7 +170,7 @@ public class SvgColorConverter : TypeConverter
         }
         else
         {
-            values = arguments.Split(new char[] { ' ', '/', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            values = arguments.Split(new char[] { ' ', '/', '\t', '\r', '\n', '\f' }, StringSplitOptions.RemoveEmptyEntries);
         }
         if (values.Length != 3 && values.Length != 4)
             return false;
@@ -167,6 +185,12 @@ public class SvgColorConverter : TypeConverter
             }
         }
 
+        return TryCreateFromRgb(values, out result);
+    }
+
+    private static bool TryCreateFromRgb(string[] values, out SvgColor result)
+    {
+        result = default;
         if (!TryParseChannel(values[0], out int r)
             || !TryParseChannel(values[1], out int g)
             || !TryParseChannel(values[2], out int b))
@@ -202,7 +226,7 @@ public class SvgColorConverter : TypeConverter
 
     /// <summary>
     /// Parses an rgba() alpha: a percentage, a 0-1 number, or a legacy 0-255 number when it
-    /// is greater than 1.
+    /// is greater than 1 (with <see cref="SvgDocument.CssCompliantColors"/> set, that is opaque).
     /// </summary>
     private static bool TryParseAlpha(string token, out int alpha)
     {
@@ -217,12 +241,136 @@ public class SvgColorConverter : TypeConverter
 
         if (!TryParseFloat(token, out float number))
             return false;
-        alpha = number <= 1f ? ClampByte(number * 255f) : ClampByte(number);
+        alpha = number <= 1f || SvgDocument.CssCompliantColors ? ClampByte(number * 255f) : ClampByte(number);
+        return true;
+    }
+
+    /// <summary>
+    /// Splits <c>&lt;color&gt; icc-color(name, number, ...)</c>, the form of SVG 1.1 for a color with an ICC profile, and
+    /// returns the sRGB color in front. The specification gives that color for renderers that do not use the profile.
+    /// </summary>
+    /// <returns>False when the text has no well-formed ICC part. A malformed one makes the whole value invalid, as the
+    /// grammar has it: the text is then left as it is, and no color is found in it.</returns>
+    internal static bool TryRemoveIccColor(string text, out string sRgbColor)
+    {
+        const string function = "icc-color(";
+        sRgbColor = null;
+        int start = text.IndexOf(function, StringComparison.OrdinalIgnoreCase);
+        if (start <= 0 || text[text.Length - 1] != ')' || !(char.IsWhiteSpace(text[start - 1]) || text[start - 1] == ')'))
+            return false;
+
+        int open = start + function.Length;
+        string[] parts = text.Substring(open, text.Length - open - 1).Split(',');
+        int count = 0;
+        foreach (string part in parts)
+        {
+            string[] values = part.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            if (values.Length == 0)
+                return false;
+
+            // The name of the profile, then one number or more.
+            foreach (string value in values)
+            {
+                var valid = count++ == 0
+                    ? value.IndexOfAny(new[] { '(', ')' }) < 0
+                    : TryParseFloat(value, out _) && (!SvgDocument.CssCompliantColors || CssColorSyntax.IsNumber(value));
+                if (!valid)
+                    return false;
+            }
+        }
+
+        if (count < 2)
+            return false;
+
+        sRgbColor = text.Substring(0, start).TrimEnd();
+        return true;
+    }
+
+    /// <summary>
+    /// Parses the argument list of an <c>hsl()</c> / <c>hsla()</c> function into an <see cref="SvgColor"/>.
+    /// </summary>
+    /// <remarks>
+    /// CodeBrix change: upstream took a hue inside 0-360 only (any other hue, 360 included, became a gray), refused a
+    /// saturation or lightness above 100% and ignored the alpha. As CSS Color prescribes, the hue is an angle - a
+    /// number of degrees, or a number with <c>deg</c>, <c>grad</c>, <c>rad</c> or <c>turn</c> - that wraps around the
+    /// circle; saturation and lightness are clamped to 0-100%; and the optional fourth value of <c>hsl()</c> and
+    /// <c>hsla()</c> alike is the alpha, a 0-1 number or a percentage, clamped. Values are separated by commas or white
+    /// space, and <c>/</c> may stand in front of the alpha. As before, the percent signs may be missing, and a fourth value that is no alpha is ignored.
+    /// </remarks>
+    private static bool TryParseHslFunction(string color, out SvgColor result)
+    {
+        result = default;
+        int open = color.IndexOf('(');
+        int close = color.IndexOf(')');
+        if (close <= open)
+            return false;
+
+        string arguments = color.Substring(open + 1, close - open - 1);
+        int slash = arguments.IndexOf('/'); // the space form's separator in front of the alpha
+        string[] values = (slash < 0 ? arguments : arguments.Substring(0, slash))
+            .Split(new char[] { ',', ' ', '\t', '\r', '\n', '\f' }, StringSplitOptions.RemoveEmptyEntries);
+        if (values.Length < 3)
+            return false;
+
+        string alphaToken = slash >= 0 ? arguments.Substring(slash + 1).Trim() : values.Length > 3 ? values[3] : null;
+        return TryCreateFromHsl(values[0], values[1], values[2], alphaToken, out result);
+    }
+
+    private static bool TryCreateFromHsl(string hueToken, string saturationToken, string lightnessToken, string alphaToken, out SvgColor result)
+    {
+        result = default;
+        if (!AngleParser.TryParseDegrees(hueToken, out double hue)
+            || !TryParseHslPercentage(saturationToken, out double saturation)
+            || !TryParseHslPercentage(lightnessToken, out double lightness))
+        {
+            return false;
+        }
+
+        hue /= 360.0;
+        hue -= Math.Floor(hue);
+        if (hue >= 1.0) // a tiny negative hue rounds up to a full turn
+            hue = 0.0;
+
+        int alpha = 255;
+        if (alphaToken != null && TryParseHslAlpha(alphaToken, out int parsedAlpha))
+            alpha = parsedAlpha;
+
+        result = SvgColor.FromArgb(alpha, Hsl2Rgb(hue, saturation, lightness));
+        return true;
+    }
+
+    /// <summary>Parses the saturation or lightness of hsl() into 0..1; the percent sign may be missing.</summary>
+    private static bool TryParseHslPercentage(string token, out double value)
+    {
+        value = 0.0;
+        if (StringParser.IsNumberWord(token)
+            || !double.TryParse(token.TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out value))
+        {
+            return false;
+        }
+
+        value = Math.Clamp(value / 100.0, 0.0, 1.0);
+        return true;
+    }
+
+    /// <summary>Parses the alpha of hsl() / hsla(): a percentage or a 0-1 number, clamped to that range.</summary>
+    private static bool TryParseHslAlpha(string token, out int alpha)
+    {
+        alpha = 255;
+        bool isPercent = token.EndsWith('%');
+        if (!TryParseFloat(isPercent ? token.Substring(0, token.Length - 1) : token, out float number))
+            return false;
+
+        alpha = ClampByte(isPercent ? 255f * number / 100f : 255f * number);
         return true;
     }
 
     private static bool TryParseFloat(string token, out float value)
     {
+        value = 0f;
+        if (StringParser.IsNumberWord(token)) // NaN and Infinity
+            return false;
+
         if (token.StartsWith(".", StringComparison.InvariantCulture))
             token = "0" + token;
         else if (token.StartsWith("-.", StringComparison.InvariantCulture))

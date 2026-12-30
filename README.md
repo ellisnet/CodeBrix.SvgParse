@@ -25,6 +25,9 @@ This package has one NuGet dependency, `CodeBrix.StyleSheetParse.MitLicenseForev
 * SVG document loading from files, streams, strings, and XmlReaders
 * Complete SVG 1.1 element hierarchy (shapes, text, gradients, patterns, filters, etc.)
 * CSS styling with specificity-based cascading
+* Documents in any encoding .NET knows, code pages included
+* CSS colors: names, hex, `rgb()`, `rgba()`, `hsl()` and `hsla()`
+* An opt-in setting, `SvgDocument.CssCompliantColors`, that reads colors exactly as browsers do (by default the parser is more tolerant, for legacy content)
 * SVG path parsing and manipulation
 * Transforms (translate, rotate, scale, skew, matrix)
 * Clipping and masking
